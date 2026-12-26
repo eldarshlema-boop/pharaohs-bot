@@ -8,7 +8,8 @@ python-bidi
 openai
 yt-dlp
 aiohttp
-discord.py[voice]
+discord.py[voice]==2.7.1
+davey>=0.1.7,<0.2
 yt-dlp
 static-ffmpeg
 PyNaCl
