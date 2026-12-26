@@ -1,0 +1,15 @@
+
+.env
+*.db
+*.sqlite*
+
+.local/
+__pycache__/
+cookies.txt
+ai_*keys.json
+*.db-*
+*.zip
+*.tar.gz
+
+.env
+*.db*

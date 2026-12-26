@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>لوحة تحكم الفراعنة</title>
+<meta name="theme-color" content="#0a0a1a">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="لوحة تحكم بوت الفراعنة">
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="/static/favicon-16.png">
+<link rel="shortcut icon" href="/favicon.ico">
+<link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png">
+<link rel="stylesheet" href="/static/app.css?v=7">
+</head>
+<body>
+<div class="bg-glow"></div>
+
+<section id="login" class="login hidden">
+  <form id="loginForm" class="login-card" autocomplete="on" novalidate>
+    <div class="login-badge">
+      <svg class="eye" viewBox="0 0 48 32" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 14C10 3 38 3 46 14 38 25 10 25 2 14Z"/><circle cx="24" cy="14" r="5.5" fill="currentColor"/><path d="M24 20v9c-4 0-7-2-8-5M40 21c2 3 5 5 8 6"/></svg>
+    </div>
+    <div class="login-head">
+      <h1>لوحة تحكم الفراعنة</h1>
+      <p class="muted">ادخل كلمة السر للمتابعة</p>
+    </div>
+    <label class="pw-field" id="pwField">
+      <svg class="lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10.5" width="16" height="10" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>
+      <input id="pw" type="password" placeholder="كلمة السر" autocomplete="current-password" aria-label="كلمة السر" spellcheck="false">
+      <button type="button" id="pwToggle" class="pw-eye" aria-label="إظهار كلمة السر" tabindex="-1">
+        <svg class="ic-show" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+        <svg class="ic-hide" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18M10.6 6.2A9.8 9.8 0 0 1 12 6c6.4 0 10 6 10 6a17 17 0 0 1-3.2 3.9M6.3 7.6A16.6 16.6 0 0 0 2 12s3.6 7 10 7a9.6 9.6 0 0 0 4-.9"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+      </button>
+    </label>
+    <div id="loginErr" class="login-err" role="alert" aria-live="polite"></div>
+    <button id="loginBtn" class="btn primary wide" type="submit">دخول</button>
+    <p class="login-foot muted small">الجلسة بتفضل مفتوحة 12 ساعة</p>
+  </form>
+</section>
+
+<div id="app" class="shell hidden">
+  <aside class="side">
+    <div class="brand" data-tip="لوحة التحكم" data-sub="Far3na"><span id="brandIcon" class="brand-av"><svg class="eye" viewBox="0 0 48 32" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 14C10 3 38 3 46 14 38 25 10 25 2 14Z"/><circle cx="24" cy="14" r="5.5" fill="currentColor"/><path d="M24 20v9c-4 0-7-2-8-5M40 21c2 3 5 5 8 6"/></svg></span><div><b id="botName">الفراعنة</b><small>لوحة التحكم</small></div></div>
+    <div class="rail-sep"></div>
+    <button id="homeBtn" class="g home on" type="button" data-id="home" data-tip="التحكم العام" data-sub="البوت كله" aria-label="التحكم العام"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg></button>
+    <div class="rail-sep"></div>
+    <div class="side-title">السيرفرات</div>
+    <nav id="guildList" class="guilds" aria-label="السيرفرات"></nav>
+    <button id="logout" type="button" data-tip="تسجيل الخروج" aria-label="تسجيل الخروج"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg></button>
+  </aside>
+
+  <main>
+    <header class="top">
+      <div>
+        <h2 id="title">نظرة عامة</h2>
+        <p class="muted" id="subtitle"></p>
+      </div>
+      <div class="pills" id="pills"></div>
+    </header>
+
+    <!-- ═════ التحكم العام (بتاع البوت كله) ═════ -->
+    <div id="viewGeneral">
+      <section class="kpis" id="botKpis"></section>
+
+      <section class="grid two">
+        <article class="card"><h4>حالة البوت</h4><div id="statusBtns" class="seg"></div><p class="muted small" id="statusNote"></p></article>
+        <article class="card"><h4 class="h-row">مفاتيح الذكاء الاصطناعي<span id="aiCount" class="count hidden"></span></h4>
+          <p class="muted small" id="aiProvider"></p>
+          <ul id="aiKeys" class="keys scroll" tabindex="0" aria-label="مفاتيح الذكاء الاصطناعي"></ul>
+          <form id="keyForm" class="keyform" autocomplete="off">
+            <input id="newKey" type="password" dir="ltr" placeholder="الصق مفتاح API جديد هنا" autocomplete="off" spellcheck="false">
+            <button id="addKey" class="btn primary" type="submit">إضافة</button>
+          </form>
+          <button id="resetKeys" class="btn ghost wide" type="button">إعادة تفعيل كل المفاتيح الواقفة</button>
+          <p class="muted small">المفتاح الجديد بيشتغل بعد المفاتيح اللي قبله، ويتحفظ حتى بعد إعادة التشغيل. بنعرض آخر 4 حروف بس.</p></article>
+      </section>
+
+      <section class="grid">
+        <article class="card"><h4>حالات البوت المخصّصة</h4>
+          <div class="rot">
+            <label class="chk"><input type="checkbox" id="stRotate"><span>تدوير تلقائي بين الحالات</span></label>
+            <select id="stInterval"></select>
+          </div>
+          <ul id="stList" class="keys sts scroll" tabindex="0"></ul>
+          <form id="stForm" class="stform" autocomplete="off">
+            <select id="stType"></select>
+            <input id="stText" type="text" maxlength="128" placeholder="نص الحالة (مثلًا: حافظ على الـ Streak بتاعك)" autocomplete="off">
+            <select id="stPresence"></select>
+            <button id="stSave" class="btn primary" type="submit">إضافة</button>
+            <button id="stCancel" class="btn ghost hidden" type="button">إلغاء</button>
+          </form>
+          <p class="muted small">«نص الحالة» هو الكلام اللي بيظهر فوق صورة البوت (تقدر تكتب إيموجي جواه). استخدم <code>{members}</code> لعدد الأعضاء و<code>{servers}</code> لعدد السيرفرات. تفعيل حالة بيوقّف التدوير، واختيار حالة جاهزة من «حالة البوت» بيوقّف الحالات المخصّصة. التدوير محتاج حالتين على الأقل.</p></article>
+      </section>
+
+      <section class="grid">
+        <article class="card"><h4>نبذة البوت (BIO)</h4><div id="bioBox"></div></article>
+      </section>
+
+      <section class="grid">
+        <article class="card"><h4>المستويات وحماية الأونر</h4><div id="levelsBox"></div></article>
+      </section>
+
+      <h3 class="sec">السيرفرات</h3>
+      <section class="gcards" id="guildCards"></section>
+    </div>
+
+    <!-- ═════ صفحة السيرفر (إحصائيات وإعدادات السيرفر ده بس) ═════ -->
+    <div id="viewGuild" class="hidden">
+      <h3 class="sec first" data-pane="overview">إحصائيات <span id="gName"></span></h3>
+      <section class="kpis" id="guildKpis" data-pane="overview"></section>
+
+      <section class="grid two" data-pane="overview">
+        <article class="card"><h4>نقاط الخبرة الأسبوعية</h4><div id="chartXp" class="chart"></div></article>
+        <article class="card"><h4>حركة الاقتصاد (آخر 14 يوم)</h4><div id="chartEco" class="chart"></div></article>
+      </section>
+
+      <section class="grid two" data-pane="top">
+        <article class="card"><h4>أعلى نقاط خبرة</h4><ol id="topXp" class="board"></ol></article>
+        <article class="card"><h4>الأغنى</h4><ol id="topWealth" class="board"></ol></article>
+      </section>
+
+      <section class="grid" data-pane="channels">
+        <article class="card"><h4>تخصيص الرومات</h4><div id="settings" class="settings wide"></div></article>
+      </section>
+
+      <section class="grid" id="tkSection" data-pane="tickets">
+        <article class="card"><h4>التذاكر</h4>
+          <div id="tkKpis" class="kpis"></div>
+          <div class="tk-cols">
+            <div><h5>أكتر الأنواع</h5><div id="tkTypes" class="chips tk-types"></div></div>
+            <div><h5>آخر التذاكر</h5><ul id="tkRecent" class="keys scroll tk-recent" tabindex="0" aria-label="آخر التذاكر"></ul></div>
+          </div>
+          <p class="muted small" id="tkNote"></p>
+        </article>
+      </section>
+
+      <section class="grid" data-pane="video">
+        <article class="card"><h4>تضمين الفيديوهات</h4>
+          <div class="vid-head"><span id="vidState" class="tag"></span><button id="vidToggle" class="btn" type="button"></button></div>
+          <p class="muted small" id="vidNote"></p>
+          <form id="vidForm" class="keyform" autocomplete="off">
+            <input id="vidUrl" type="url" dir="ltr" placeholder="الصق لينك فيديو (تيك توك، إنستجرام، X...) لاختبار التضمين" spellcheck="false">
+            <button id="vidTest" class="btn primary" type="submit">اختبر</button>
+          </form>
+          <pre id="vidOut" class="vidout hidden"></pre>
+        </article>
+      </section>
+      <section id="modPane" class="grid" data-pane="mod-cases mod-auto mod-raid mod-set"></section>
+      <section id="scPane" class="grid" data-pane="shortcuts"></section>
+      <section id="cmPane" class="grid" data-pane="commands"></section>
+      <section id="adPane" class="grid" data-pane="admin-cmds"></section>
+      <section id="arPane" class="grid" data-pane="autoroles"></section>
+      <section id="smPane" class="grid" data-pane="slowmode"></section>
+    </div>
+    <footer class="foot" id="foot"></footer>
+  </main>
+</div>
+<div id="toast" class="toast"></div>
+<script src="/static/app.js?v=7"></script>
+</body>
+</html>
