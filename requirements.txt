@@ -9,3 +9,7 @@ openai
 yt-dlp
 aiohttp
 discord.py[voice]
+yt-dlp
+static-ffmpeg
+PyNaCl
+davey
