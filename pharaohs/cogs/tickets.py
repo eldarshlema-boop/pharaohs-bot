@@ -526,7 +526,10 @@ class Tickets(commands.Cog):
             pass
 
         async def say(msg: str) -> None:
-            await interaction.followup.send(msg, ephemeral=True)
+            try:
+                await interaction.followup.send(msg, ephemeral=True)
+            except discord.HTTPException as e:
+                log.warning("tickets: couldn't send followup to %s: %s", user.id, e)
 
         cfg = await self.store.config(guild.id)
         ttype = await self.store.get_type(type_id)
