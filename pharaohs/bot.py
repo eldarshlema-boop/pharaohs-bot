@@ -4,12 +4,21 @@ from __future__ import annotations
 import asyncio
 import math
 import os
+import shutil
 import time
 from typing import Any
 
 import discord
 from discord import app_commands
 from discord.ext import commands
+
+# لو ffmpeg مش متسطب على السيرفر، static-ffmpeg بينزّله ويضيفه للـ PATH (لازم قبل تحميل الكوجات)
+if os.getenv("MUSIC_ENABLED", "1").strip() != "0" and not shutil.which("ffmpeg"):
+    try:
+        import static_ffmpeg
+        static_ffmpeg.add_paths()
+    except Exception as e:
+        print(f"ffmpeg setup failed: {e}")
 
 from pharaohs.cards.base import ensure_fonts
 from pharaohs.cogs.admin import AdminCommands
