@@ -5,6 +5,9 @@ import asyncio
 import math
 import os
 import shutil
+import subprocess
+import sys
+import sysconfig
 import time
 from typing import Any
 
@@ -12,13 +15,23 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-# لو ffmpeg مش متسطب على السيرفر، static-ffmpeg بينزّله ويضيفه للـ PATH (لازم قبل تحميل الكوجات)
-if os.getenv("MUSIC_ENABLED", "1").strip() != "0" and not shutil.which("ffmpeg"):
+# تسطيب وتحديث مكتبات الأغاني مع كل تشغيل، وتجهيز deno و ffmpeg (لازم قبل تحميل الكوجات)
+if os.getenv("MUSIC_ENABLED", "1").strip() != "0":
     try:
-        import static_ffmpeg
-        static_ffmpeg.add_paths()
+        subprocess.run(
+            [sys.executable, "-m", "pip", "install", "-U",
+             "yt-dlp[default]", "deno", "static-ffmpeg", "PyNaCl", "davey"],
+            check=True, timeout=300,
+        )
     except Exception as e:
-        print(f"ffmpeg setup failed: {e}")
+        print(f"music packages install failed: {e}")
+    os.environ["PATH"] += os.pathsep + sysconfig.get_path("scripts")   # عشان yt-dlp يلاقي deno
+    if not shutil.which("ffmpeg"):
+        try:
+            import static_ffmpeg
+            static_ffmpeg.add_paths()
+        except Exception as e:
+            print(f"ffmpeg setup failed: {e}")
 
 from pharaohs.cards.base import ensure_fonts
 from pharaohs.cogs.admin import AdminCommands
