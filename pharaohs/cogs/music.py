@@ -184,6 +184,20 @@ def is_playlist(url: str) -> bool:
 
 
 # ═════════════════════════ الحالة ═════════════════════════
+def _cookie_status() -> str:
+    """تشخيص مؤقت: هل ملف الكوكيز اتلقى وفيه تسجيل دخول؟ (من غير ما يعرض محتواه)"""
+    path = BASE_OPTS.get("cookiefile")
+    if not path:
+        return "NOT FOUND"
+    try:
+        with open(path, encoding="utf-8", errors="ignore") as f:
+            names = {p[5] for p in (line.rstrip("\n").split("\t") for line in f) if len(p) == 7}
+    except OSError as e:
+        return f"unreadable ({type(e).__name__})"
+    login = "yes" if names & {"LOGIN_INFO", "__Secure-3PSID"} else "NO"
+    return f"found, entries={len(names)}, logged_in={login}"
+
+
 @dataclass
 class Track:
     title: str
@@ -459,7 +473,7 @@ class Music(commands.Cog):
                 log.warning("Music: couldn't play %r in guild %s: %s", track.title, guild.id, exc)
                 p.loop = False
                 p.current = None
-                await self._say(guild, f"❌ مقدرتش أشغّل **{track.title}**، هعدّي على اللي بعدها.\n```{type(exc).__name__}: {str(exc)[-600:]}```")
+                await self._say(guild, f"❌ مقدرتش أشغّل **{track.title}**، هعدّي على اللي بعدها.\n```{type(exc).__name__}: {str(exc)[-600:]}```\ncookies: {_cookie_status()}")
                 asyncio.create_task(self._play_next(guild))
                 return
             was_loop = p.loop
