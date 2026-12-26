@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import glob
+import importlib.util
 import math
 import os
 import shutil
@@ -20,7 +22,7 @@ if os.getenv("MUSIC_ENABLED", "1").strip() != "0":
     try:
         subprocess.run(
             [sys.executable, "-m", "pip", "install", "-U",
-             "discord.py[voice]>=2.7.1", "yt-dlp[default]", "deno", "static-ffmpeg", "PyNaCl", "davey"],
+             "discord.py[voice]>=2.7.1", "yt-dlp[default]", "deno", "static-ffmpeg", "PyNaCl", "davey", "av"],
             check=True, timeout=300,
         )
     except Exception as e:
@@ -35,6 +37,22 @@ if os.getenv("MUSIC_ENABLED", "1").strip() != "0":
 
 # الوضع الخفيف مقفول: ffmpeg بيحوّل الصوت والتحكم فيه بيشتغل (لازم قبل تحميل music_extras). MUSIC_LIGHT=1 يرجّعه
 os.environ.setdefault("MUSIC_LIGHT", "0")
+
+# تحميل libopus: من السيرفر لو موجودة، وإلا النسخة اللي جوه مكتبة av (PyAV)
+if not discord.opus.is_loaded():
+    _libs = ["libopus.so.0", "opus"]
+    _av = importlib.util.find_spec("av")
+    if _av and _av.origin:
+        _libs += glob.glob(os.path.join(os.path.dirname(_av.origin), "..", "av.libs", "libopus*.so*"))
+    for _lib in _libs:
+        try:
+            discord.opus.load_opus(_lib)
+            print(f"opus loaded: {_lib}", flush=True)
+            break
+        except OSError:
+            pass
+    else:
+        print("opus NOT loaded", flush=True)
 
 from pharaohs.cards.base import ensure_fonts
 from pharaohs.cogs.admin import AdminCommands
