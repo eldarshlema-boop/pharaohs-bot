@@ -412,7 +412,7 @@ class PharaohsBot(commands.Bot):
         await self.add_cog(AutoRoles(self))   # الرولات التلقائية من الداشبورد
         await self.add_cog(Assistant(self))   # طلبات الإدارة بالمنشن
         await self.add_cog(ServerImprover(self))   # «حسّن السيرفر»: اقتراحات بالـ AI وتنفيذ بزرار (/improve)
-        if os.getenv("MUSIC_ENABLED") == "1":   # مقفولة على الاستضافة المجانية عشان الـ CPU
+        if os.getenv("MUSIC_ENABLED", "1").strip() != "0":   # الأغاني شغالة، وتتقفل بـ MUSIC_ENABLED=0
             await self.add_cog(Music(self))
         if self.primary is None:   # بورت واحد: الداشبورد على الأساسي بس
             await self.add_cog(Dashboard(self))   # لوحة التحكم على الويب (محتاجة DASHBOARD_PASSWORD و DASHBOARD_PORT في .env)
