@@ -13,16 +13,12 @@ import sysconfig
 import time
 from typing import Any
 
-import discord
-from discord import app_commands
-from discord.ext import commands
-
 # تسطيب وتحديث مكتبات الأغاني مع كل تشغيل، وتجهيز deno و ffmpeg (لازم قبل تحميل الكوجات)
 if os.getenv("MUSIC_ENABLED", "1").strip() != "0":
     try:
         subprocess.run(
             [sys.executable, "-m", "pip", "install", "-U",
-             "discord.py[voice]>=2.7.1", "yt-dlp[default]", "deno", "static-ffmpeg", "PyNaCl", "davey", "av"],
+             "discord.py[voice]==2.7.1", "yt-dlp[default]", "deno", "static-ffmpeg", "PyNaCl", "davey>=0.1.7,<0.2", "av"],
             check=True, timeout=300,
         )
     except Exception as e:
@@ -37,6 +33,10 @@ if os.getenv("MUSIC_ENABLED", "1").strip() != "0":
 
 # الوضع الخفيف مقفول: ffmpeg بيحوّل الصوت والتحكم فيه بيشتغل (لازم قبل تحميل music_extras). MUSIC_LIGHT=1 يرجّعه
 os.environ.setdefault("MUSIC_LIGHT", "0")
+
+import discord
+from discord import app_commands
+from discord.ext import commands
 
 # تحميل libopus: من السيرفر لو موجودة، وإلا النسخة اللي جوه مكتبة av (PyAV)
 if not discord.opus.is_loaded():
