@@ -20,7 +20,7 @@ if os.getenv("MUSIC_ENABLED", "1").strip() != "0":
     try:
         subprocess.run(
             [sys.executable, "-m", "pip", "install", "-U",
-             "yt-dlp[default]", "deno", "static-ffmpeg", "PyNaCl", "davey"],
+             "discord.py[voice]>=2.7.1", "yt-dlp[default]", "deno", "static-ffmpeg", "PyNaCl", "davey"],
             check=True, timeout=300,
         )
     except Exception as e:
@@ -32,6 +32,9 @@ if os.getenv("MUSIC_ENABLED", "1").strip() != "0":
             static_ffmpeg.add_paths()
         except Exception as e:
             print(f"ffmpeg setup failed: {e}")
+
+# الوضع الخفيف مقفول: ffmpeg بيحوّل الصوت والتحكم فيه بيشتغل (لازم قبل تحميل music_extras). MUSIC_LIGHT=1 يرجّعه
+os.environ.setdefault("MUSIC_LIGHT", "0")
 
 from pharaohs.cards.base import ensure_fonts
 from pharaohs.cogs.admin import AdminCommands
