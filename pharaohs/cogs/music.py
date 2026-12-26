@@ -459,7 +459,7 @@ class Music(commands.Cog):
                 log.warning("Music: couldn't play %r in guild %s: %s", track.title, guild.id, exc)
                 p.loop = False
                 p.current = None
-                await self._say(guild, f"❌ مقدرتش أشغّل **{track.title}**، هعدّي على اللي بعدها.")
+                await self._say(guild, f"❌ مقدرتش أشغّل **{track.title}**، هعدّي على اللي بعدها.\n```{type(exc).__name__}: {str(exc)[-600:]}```")
                 asyncio.create_task(self._play_next(guild))
                 return
             was_loop = p.loop
