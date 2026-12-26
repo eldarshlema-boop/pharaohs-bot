@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import sqlite3
 import time
@@ -217,7 +218,7 @@ class ShortcutStore:
 class TextShortcuts(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
-        self.store = ShortcutStore(DATA_DIR / "shortcuts.sqlite3")
+        self.store = ShortcutStore(Path(os.getenv("DB_PATH", "pharaohs.db")).resolve().parent / "shortcuts.sqlite3")
         self._last: dict[tuple[int, int, int], float] = {}
 
     async def cog_load(self) -> None:
