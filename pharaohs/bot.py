@@ -108,6 +108,7 @@ from pharaohs.cogs.bot_presence import BotPresence
 from pharaohs.cogs.top import TopCommand
 from pharaohs.cogs.video_embed import VideoEmbed
 
+from pharaohs.cogs.ticket_ai import TicketAI
 from pharaohs.cogs.tickets import Tickets
 from pharaohs.cogs.weekly_board import WeeklyHonorBoard
 from pharaohs.cogs.weekly import WeeklyDraw, WeeklyRewards
@@ -443,6 +444,7 @@ class PharaohsBot(commands.Bot):
         await self.add_cog(BotPresence(self))   # /botstatus: حالة البوت (متصل / نائم / غير متصل) للأونر
         await self.add_cog(WeeklyHonorBoard(self))   # لوحة الشرف الأسبوعية (كارت صورة تلقائي) + /honor
         await self.add_cog(Tickets(self))   # نظام التذاكر الاحترافي: /ticket setup
+        await self.add_cog(TicketAI(self))   # مساعد التذاكر الذكي (بيتحمّل بعد Tickets)
         await self.add_cog(Logs(self))   # نظام اللوجات: /logs setup
         await self.add_cog(Kingdoms(self))   # نظام الممالك والحرب والاقتصاد: /kingdom found
         await self.add_cog(Moderation(self))   # نظام الإدارة (لازم الأول: AutoMod و ModConfig والداشبورد بيعتمدوا عليه)

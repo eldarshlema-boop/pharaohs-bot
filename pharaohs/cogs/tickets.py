@@ -575,6 +575,9 @@ class Tickets(commands.Cog):
             except discord.HTTPException:
                 log.warning("tickets: couldn't post form answers in %s", channel.id, exc_info=True)
         await say(f"✅ اتفتحت تذكرتك: {channel.mention}")
+        assistant: Any = self.bot.get_cog("TicketAI")   # مساعد التذاكر (cogs/ticket_ai.py)
+        if assistant is not None:
+            await assistant.on_opened(channel, ticket, bool(answers))
         e = discord.Embed(title="🎫 تذكرة جديدة", color=0x2ECC71, description=f"{channel.mention} • **{ttype['label']}**")
         e.add_field(name="صاحبها", value=user.mention).add_field(name="الرقم", value=f"#{number:04d}")
         await self.send_log(guild, cfg, e)
@@ -678,6 +681,11 @@ class Tickets(commands.Cog):
         e.add_field(name="المستلم", value=f"<@{ticket['claimed_by']}>" if ticket.get("claimed_by") else "—")
         e.add_field(name="اتقفلت بواسطة", value=closer.mention if closer else "تلقائي (عدم نشاط)").add_field(name="المدة", value=duration).add_field(name="الرسايل", value=str(count))
         e.add_field(name="السبب", value=reason or "—", inline=False)
+        assistant: Any = self.bot.get_cog("TicketAI")
+        if assistant is not None:
+            summary = await assistant.close_summary(ch, ticket)
+            if summary:
+                e.add_field(name="📝 ملخص المساعد", value=summary, inline=False)
         if file is not None:
             await self.send_log(guild, cfg, e, discord.File(io.BytesIO(file.fp.getvalue()), filename=file.filename))  # type: ignore[union-attr]
         else:
@@ -1454,6 +1462,23 @@ class Tickets(commands.Cog):
 
     # ───── الأوامر ─────
     ticket = app_commands.Group(name="ticket", description="نظام التذاكر", guild_only=True)
+
+    @ticket.command(name="ai", description="شغّل أو اقفل مساعد التذاكر الذكي (للإدارة)")
+    @app_commands.describe(enabled="تشغيل؟", max_replies="أقصى ردود للمساعد في التذكرة قبل ما يحوّل لإداري")
+    async def ai_toggle_cmd(self, interaction: discord.Interaction, enabled: bool,
+                            max_replies: app_commands.Range[int, 1, 20] | None = None) -> None:
+        if (assistant := self.bot.get_cog("TicketAI")) is not None:
+            await assistant.cmd_toggle(interaction, enabled, max_replies)  # type: ignore[attr-defined]
+
+    @ticket.command(name="ai_info", description="معلومات السيرفر اللي المساعد بيرد منها (للإدارة)")
+    async def ai_info_cmd(self, interaction: discord.Interaction) -> None:
+        if (assistant := self.bot.get_cog("TicketAI")) is not None:
+            await assistant.cmd_info(interaction)  # type: ignore[attr-defined]
+
+    @ticket.command(name="ai_tools", description="اقترح رد / ملخص / رجّع المساعد (للفريق)")
+    async def ai_tools_cmd(self, interaction: discord.Interaction) -> None:
+        if (assistant := self.bot.get_cog("TicketAI")) is not None:
+            await assistant.cmd_tools(interaction)  # type: ignore[attr-defined]
 
     @ticket.command(name="setup", description="إعداد نظام التذاكر (للإدارة)")
     async def setup_cmd(self, interaction: discord.Interaction) -> None:

@@ -1129,6 +1129,9 @@ class AIChat(commands.Cog):
         is_bot = message.author.bot
         if is_bot and (message.author.id == self.bot.user.id or message.webhook_id is not None):   # مبنردّش على نفسنا ولا على الويب هوك
             return
+        ticket_ai = self.bot.get_cog("TicketAI")   # جوه التذكرة مساعد التذاكر هو اللي بيرد على صاحبها (عشان ميبقاش ردّين)
+        if ticket_ai is not None and ticket_ai.owns(message.channel.id, message.author.id):  # type: ignore[attr-defined]
+            return
         me = message.guild.me
         raw = message.content.strip()
         stickers = [] if is_bot else list(message.stickers)   # الاستيكرات اللي العضو بعتها (بتتفهم وبيتردّ عليها)
