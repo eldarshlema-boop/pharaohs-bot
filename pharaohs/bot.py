@@ -99,6 +99,7 @@ from pharaohs.cogs.modconfig import ModConfig
 from pharaohs.cogs.text_shortcuts import TextShortcuts
 from pharaohs.cogs.shop import Shop
 from pharaohs.cogs.server_improver import ServerImprover
+from pharaohs.cogs.salary import Salary
 from pharaohs.cogs.server_setup import ServerSetup, bot_invite_url
 from pharaohs.cogs.triggers import Triggers
 from pharaohs.cogs.shortcuts import Shortcuts
@@ -465,6 +466,7 @@ class PharaohsBot(commands.Bot):
         await self.add_cog(AIMemory(self))   # ذاكرة الـ AI طويلة المدى (/memory): لازم قبل AIChat
         await self.add_cog(AIChat(self))
         await self.add_cog(VideoEmbed(self))   # تضمين فيديوهات المنصات (بيستخدم عملاء AIChat لتفريغ الصوت)
+        await self.add_cog(Salary(self))   # رواتب الإدارة: /salary
         await self.add_cog(Events(self))
         self.add_view(EventJoinView(self.get_cog("Events")))  # type: ignore[arg-type]  # زرار الفعاليات (دايم)
         self.add_view(ShopOrderView(self.get_cog("Shop")))  # type: ignore[arg-type]
