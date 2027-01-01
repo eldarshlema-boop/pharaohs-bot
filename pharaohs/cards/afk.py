@@ -1,6 +1,7 @@
-"""كارت الـ AFK — تصميم ملكي (دهبي على ثيم السيرفر) مع رسم إيموجي السيرفر."""
+"""كارت الـ AFK — ليلة هادية: صورة العضو في برواز محراب ولون الكارت طالع من صورته."""
 from __future__ import annotations
 
+import colorsys
 import io
 import math
 import re
@@ -11,27 +12,21 @@ from functools import lru_cache
 from pharaohs.cards.base import (
     CARD_H,
     CARD_W,
-    DEFAULT_THEME,
-    _circle_avatar,
-    _lerp_color,
+    FONT_DIR,
     clean_name,
     get_font,
     get_logo,
     shape,
 )
-from pharaohs.cards.levelup import _soft_glow
-from pharaohs.cards.profile import _lux_under
-from pharaohs.cards.server import _srv_icon
-from pharaohs.pil_compat import Image, ImageDraw
+from pharaohs.pil_compat import Image, ImageDraw, ImageFilter, ImageFont
 from pharaohs.utils.helpers import format_duration
 
 # ───── الألوان ─────
-GOLD_HI = (255, 238, 190)
-GOLD = (222, 184, 108)
-GOLD_LO = (158, 117, 58)
-IVORY = (252, 247, 236)
-MUTED = (188, 176, 208)
-PANEL = (10, 5, 24)
+GOLD = (230, 207, 160)                  # شامبانيا
+IVORY = (246, 241, 230)
+MUTED = (163, 155, 188)
+INK_TOP, INK_BOTTOM = (19, 15, 34), (9, 7, 18)
+DEFAULT_TINT = (112, 86, 200)
 
 SS = 3  # تنعيم الحواف: الأشكال بتترسم ×3 وتتصغّر
 
@@ -169,33 +164,25 @@ def _wrap(text: str, font, esize: int, max_w: int, lines: int, images: dict) -> 
     return out
 
 
-def _gradient(size: tuple, top: tuple, bottom: tuple) -> "Image.Image":
-    w, h = size
-    col = Image.new("RGBA", (1, h))
-    for y in range(h):
-        col.putpixel((0, y), _lerp_color(top, bottom, y / max(h - 1, 1)) + (255,))
-    return col.resize((w, h))
-
-
-def _metal_text(img, xy, text, font, anchor, top, bottom) -> None:
-    mask = Image.new("L", img.size, 0)
-    ImageDraw.Draw(mask).text(xy, text, font=font, fill=255, anchor=anchor)
-    bb = mask.getbbox()
-    if not bb:
-        return
-    shadow = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    ImageDraw.Draw(shadow).text((xy[0], xy[1] + 2), text, font=font, fill=(0, 0, 0, 150), anchor=anchor)
-    img.alpha_composite(shadow)
-    grad = _gradient((bb[2] - bb[0], bb[3] - bb[1]), top, bottom)
-    img.paste(grad, bb[:2], mask.crop(bb))
+@lru_cache(maxsize=32)
+def _font(size: int, weight: str):
+    """display = خط المسيري للعناوين، والباقي خطوط البوت العادية."""
+    if weight == "display":
+        try:
+            font = ImageFont.truetype(str(FONT_DIR / "ElMessiri.ttf"), size, layout_engine=ImageFont.Layout.BASIC)
+            font.set_variation_by_name("Bold")
+            return font
+        except (OSError, ValueError):
+            weight = "bold"
+    return get_font(size, weight)
 
 
 def _rich(img, x, y, text: str, images: dict, size: int, max_w: int, *,
-          weight: str = "regular", fill=IVORY, anchor: str = "r", metal: bool = False) -> None:
+          weight: str = "regular", fill=IVORY, anchor: str = "r") -> None:
     """سطر واحد (عربي/إنجليزي + إيموجي). y = منتصف السطر، x = اليمين أو المنتصف حسب anchor."""
-    while size > 14 and _width(text, get_font(size, weight), int(size * 1.25), images) > max_w:
+    while size > 14 and _width(text, _font(size, weight), int(size * 1.25), images) > max_w:
         size -= 2
-    font, esize = get_font(size, weight), int(size * 1.25)
+    font, esize = _font(size, weight), int(size * 1.25)
     if _width(text, font, esize, images) > max_w:
         text = _wrap(text, font, esize, max_w, 1, images)[0]
     total = _width(text, font, esize, images)
@@ -209,125 +196,146 @@ def _rich(img, x, y, text: str, images: dict, size: int, max_w: int, *,
             img.alpha_composite(pic, (max(int(cx) + 3, 0), max(int(y - ph / 2), 0)))
             cx += pw + 6
         else:
-            if metal:
-                _metal_text(img, (cx, y), part, font, "lm", GOLD_HI, GOLD)
-            else:
-                ImageDraw.Draw(img).text((cx, y), part, font=font, fill=fill, anchor="lm")
+            ImageDraw.Draw(img).text((cx, y), part, font=font, fill=fill, anchor="lm")
             cx += font.getlength(part)
 
 
-def _panel(img, box, radius: int = 22) -> None:
-    """لوح زجاجي غامق بإطار دهبي متدرّج (أفتح من فوق)."""
-    x0, y0, x1, y1 = box
-    w, h = x1 - x0, y1 - y0
-    big = (w * SS, h * SS)
-    fill = Image.new("L", big, 0)
-    ImageDraw.Draw(fill).rounded_rectangle((0, 0, big[0] - 1, big[1] - 1), radius * SS, fill=255)
-    edge = Image.new("L", big, 0)
-    ImageDraw.Draw(edge).rounded_rectangle((0, 0, big[0] - 1, big[1] - 1), radius * SS, outline=255, width=SS + 1)
-    fill = fill.resize((w, h), Image.Resampling.LANCZOS)
-    edge = edge.resize((w, h), Image.Resampling.LANCZOS)
-    glass = Image.new("RGBA", (w, h), PANEL + (0,))
-    glass.putalpha(fill.point(lambda v: v * 150 // 255))
-    img.alpha_composite(glass, (x0, y0))
-    line = _gradient((w, h), GOLD, GOLD_LO)
-    line.putalpha(edge.point(lambda v: v * 175 // 255))
-    img.alpha_composite(line, (x0, y0))
+def _open_avatar(data: bytes | None):
+    if not data:
+        return None
+    try:
+        return Image.open(io.BytesIO(data)).convert("RGBA")
+    except Exception:
+        return None
 
 
-def _diamond(d, x, y, r, fill) -> None:
-    d.polygon([(x, y - r), (x + r, y), (x, y + r), (x - r, y)], fill=fill)
+def _tint(avatar) -> tuple:
+    """اللون الغالب (الملوّن) في الصورة بسطوع ثابت. الصور الرمادية بتاخد البنفسجي."""
+    if avatar is None:
+        return DEFAULT_TINT
+    total, acc = 0.0, [0.0, 0.0, 0.0]
+    for r, g, b, a in avatar.resize((24, 24)).getdata():
+        _, sat, val = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
+        w = sat * sat * val * (a / 255)
+        total += w
+        acc = [acc[0] + r * w, acc[1] + g * w, acc[2] + b * w]
+    if total < 4:
+        return DEFAULT_TINT
+    h, sat, _ = colorsys.rgb_to_hsv(*(c / total / 255 for c in acc))
+    rgb = colorsys.hsv_to_rgb(h, min(max(sat, 0.45), 0.65), 0.8)
+    return tuple(int(c * 255) for c in rgb)
 
 
-def _divider(img, cx: int, y: int, half: int, gap: int = 18) -> None:
-    """خط دهبي بيتلاشى للأطراف ومعين في النص (أو فراغ للكلام)."""
-    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    d = ImageDraw.Draw(layer)
-    for i in range(half - gap):
-        a = int(230 * (1 - i / (half - gap)))
-        d.point((cx - gap - i, y), fill=GOLD + (a,))
-        d.point((cx + gap + i, y), fill=GOLD + (a,))
-    if gap <= 20:
-        _diamond(d, cx, y, 6, GOLD_HI + (255,))
-        for s in (-1, 1):
-            _diamond(d, cx + s * 13, y, 3, GOLD + (220,))
+def _layer(img, color: tuple, mask) -> None:
+    layer = Image.new("RGBA", mask.size, color + (0,))
+    layer.putalpha(mask)
     img.alpha_composite(layer)
 
 
-def _background(W: int, H: int, theme) -> "Image.Image":
-    img = _lux_under(theme.key).crop((0, 0, W, H)).copy()
-    shade = Image.new("RGBA", (W, H), (4, 1, 12, 95))
-    img.alpha_composite(shade)
-    mark = get_logo(min(360, H - 50), 0.06, GOLD_LO, GOLD_HI)
-    img.alpha_composite(mark, (70, (H - mark.height) // 2))
+def _glow(img, box, color: tuple, alpha: int, blur: int) -> None:
+    mask = Image.new("L", img.size, 0)
+    ImageDraw.Draw(mask).ellipse(box, fill=alpha)
+    _layer(img, color, mask.filter(ImageFilter.GaussianBlur(blur)))
 
-    big = Image.new("RGBA", (W * 2, H * 2), (0, 0, 0, 0))
+
+def _round_mask(size: tuple, radius: int, alpha: int = 255, outline: int = 0):
+    big = Image.new("L", (size[0] * SS, size[1] * SS), 0)
     d = ImageDraw.Draw(big)
-    d.rounded_rectangle((24, 24, W * 2 - 25, H * 2 - 25), radius=60, outline=GOLD + (210,), width=3)
-    d.rounded_rectangle((38, 38, W * 2 - 39, H * 2 - 39), radius=48, outline=GOLD + (65,), width=2)
-    for x, sx in ((52, 1), (W * 2 - 52, -1)):            # زخرفة الأركان
-        for y, sy in ((52, 1), (H * 2 - 52, -1)):
-            d.line((x, y + 58 * sy, x, y, x + 58 * sx, y), fill=GOLD_HI + (235,), width=4)
-            _diamond(d, x + 15 * sx, y + 15 * sy, 8, GOLD + (255,))
-    for y in (24, H * 2 - 25):
-        _diamond(d, W, y, 13, GOLD_HI + (255,))
-    img.alpha_composite(big.resize((W, H), Image.Resampling.LANCZOS))
-    return img
+    box = (0, 0, big.width - 1, big.height - 1)
+    if outline:
+        d.rounded_rectangle(box, radius * SS, outline=alpha, width=outline * SS)
+    else:
+        d.rounded_rectangle(box, radius * SS, fill=alpha)
+    return big.resize(size, Image.Resampling.LANCZOS)
 
 
-def _avatar(img, cx: int, cy: int, R: int, data: bytes | None) -> None:
-    """صورة بحلقة دهبية معدنية + خط رفيع خارجي + هالة."""
-    img.alpha_composite(_soft_glow(img.size, (cx, cy), R + 16, GOLD, 80, 18))
-    pad = R + 18
-    S = pad * 2 * SS
-    c = pad * SS
-
-    def box(r):
-        return (c - r * SS, c - r * SS, c + r * SS, c + r * SS)
-
-    layer = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    d = ImageDraw.Draw(layer)
-    d.ellipse(box(R + 11), fill=(10, 5, 22, 255))
-    for a in range(0, 360, 3):                             # لمعة معدنية بتلف
-        t = (math.cos(math.radians(a - 235)) + 1) / 2
-        col = _lerp_color(GOLD_LO, GOLD_HI, t)
-        d.arc(box(R + 8), a, a + 4, fill=col + (255,), width=5 * SS)
-    d.ellipse(box(R + 16), outline=GOLD + (110,), width=SS)
-    for a in (0, 90, 180, 270):
-        x = c + (R + 16) * SS * math.cos(math.radians(a))
-        y = c + (R + 16) * SS * math.sin(math.radians(a))
-        _diamond(d, x, y, 5 * SS, GOLD_HI + (255,))
-    img.alpha_composite(layer.resize((pad * 2, pad * 2), Image.Resampling.LANCZOS), (cx - pad, cy - pad))
-    img.alpha_composite(_circle_avatar(data, R * 2), (cx - R, cy - R))
+def _arch_mask(w: int, h: int):
+    """شكل المحراب: نص دايرة من فوق وأركان ناعمة من تحت."""
+    W, H, r = w * SS, h * SS, 14 * SS
+    mask = Image.new("L", (W, H), 0)
+    d = ImageDraw.Draw(mask)
+    d.ellipse((0, 0, W - 1, W - 1), fill=255)
+    d.rounded_rectangle((0, W // 2, W - 1, H - 1), r, fill=255)
+    d.rectangle((0, W // 2, W - 1, H - r - 1), fill=255)
+    return mask.resize((w, h), Image.Resampling.LANCZOS)
 
 
-def _badge(img, cx: int, cy: int, text: str) -> None:
-    """شارة دهبية صغيرة."""
-    w, h = 76, 28
-    mask = Image.new("L", (w * SS, h * SS), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, w * SS - 1, h * SS - 1), h * SS // 2, fill=255)
-    pill = _gradient((w, h), GOLD_HI, GOLD_LO)
-    pill.putalpha(mask.resize((w, h), Image.Resampling.LANCZOS))
-    img.alpha_composite(pill, (cx - w // 2, cy - h // 2))
-    ImageDraw.Draw(img).text((cx, cy), text, font=get_font(17, "bold"), fill=(34, 18, 6), anchor="mm")
+def _crescent(img, cx: int, cy: int, r: int, color: tuple = GOLD) -> None:
+    S = r * 2 * SS
+    mask = Image.new("L", (S, S), 0)
+    d = ImageDraw.Draw(mask)
+    d.ellipse((0, 0, S - 1, S - 1), fill=255)
+    d.ellipse((-S * 0.22, -S * 0.2, S * 0.7, S * 0.72), fill=0)
+    layer = Image.new("RGBA", (r * 2, r * 2), color + (0,))
+    layer.putalpha(mask.resize((r * 2, r * 2), Image.Resampling.LANCZOS))
+    img.alpha_composite(layer, (cx - r, cy - r))
 
 
-def _icon(img, kind: str, cx: int, cy: int, size: int) -> None:
-    img.alpha_composite(_srv_icon(kind, size, GOLD_HI), (cx - size // 2, cy - size // 2))
-
-
-def _tile(img, box, icon: str, label: str, value: str) -> None:
+def _arch(img, box, avatar, tint: tuple, frame: int = 9) -> None:
+    """الصورة جوه المحراب (قص من غير مط) + إطار رفيع حواليه."""
     x0, y0, x1, y1 = box
-    _panel(img, box)
-    cy = (y0 + y1) // 2
-    ix = x1 - 40
-    ring = Image.new("RGBA", (48 * SS, 48 * SS), (0, 0, 0, 0))
-    ImageDraw.Draw(ring).ellipse((2, 2, 48 * SS - 3, 48 * SS - 3), fill=GOLD + (28,), outline=GOLD + (200,), width=SS)
-    img.alpha_composite(ring.resize((48, 48), Image.Resampling.LANCZOS), (ix - 24, cy - 24))
-    _icon(img, icon, ix, cy, 26)
-    tx, mw = x1 - 76, (x1 - x0) - 92
-    _rich(img, tx, cy - 17, label, {}, 17, mw, fill=MUTED)
-    _rich(img, tx, cy + 13, value, {}, 27, mw, weight="bold")
+    w, h = x1 - x0, y1 - y0
+    if avatar is None:
+        pic = Image.new("RGBA", (w, h), (31, 25, 54, 255))
+        _crescent(pic, w // 2, h // 2, w // 5)
+    else:
+        k = max(w / avatar.width, h / avatar.height)
+        big = avatar.resize((math.ceil(avatar.width * k), math.ceil(avatar.height * k)), Image.Resampling.LANCZOS)
+        left, top = (big.width - w) // 2, (big.height - h) // 2
+        pic = Image.new("RGBA", (w, h), (31, 25, 54, 255))
+        pic.alpha_composite(big.crop((left, top, left + w, top + h)))
+        fade = Image.linear_gradient("L").resize((w, h)).point(lambda v: max(v - 150, 0) * 190 // 105)
+        _layer(pic, INK_BOTTOM, fade)                      # تعتيم ناعم من تحت
+    mask = _arch_mask(w, h)
+    img.paste(pic, (x0, y0), mask)
+    if frame:
+        ow, oh = w + frame * 2, h + frame * 2
+        outer = _arch_mask(ow, oh)
+        inner = Image.new("L", (ow, oh), 0)
+        inner.paste(_arch_mask(ow - 4, oh - 4), (2, 2))
+        ring = Image.composite(Image.new("L", (ow, oh), 0), outer, inner).point(lambda v: v * 165 // 255)
+        layer = Image.new("RGBA", (ow, oh), GOLD + (0,))
+        layer.putalpha(ring)
+        img.alpha_composite(layer, (x0 - frame, y0 - frame))
+
+
+def _pill(img, cx: int, cy: int, label: str) -> None:
+    w, h = 84, 32
+    layer = Image.new("RGBA", (w, h), INK_BOTTOM + (0,))
+    layer.putalpha(_round_mask((w, h), h // 2))
+    img.alpha_composite(layer, (cx - w // 2, cy - h // 2))
+    edge = Image.new("RGBA", (w, h), GOLD + (0,))
+    edge.putalpha(_round_mask((w, h), h // 2, 200, outline=1))
+    img.alpha_composite(edge, (cx - w // 2, cy - h // 2))
+    ImageDraw.Draw(img).text((cx, cy), label, font=get_font(16, "bold"), fill=GOLD, anchor="mm")
+
+
+def _hairline(img, x0: int, x1: int, y: int) -> None:
+    """خط رفيع بيبدأ من اليمين ويتلاشى ناحية الشمال."""
+    ramp = Image.linear_gradient("L").rotate(90, expand=True).resize((x1 - x0, 1)).point(lambda v: v * 120 // 255)
+    layer = Image.new("RGBA", ramp.size, GOLD + (0,))
+    layer.putalpha(ramp)
+    img.alpha_composite(layer, (x0, y))
+
+
+def _background(W: int, H: int, tint: tuple, glow_x: int) -> "Image.Image":
+    ramp = Image.linear_gradient("L").resize((W, H))
+    img = Image.composite(Image.new("RGBA", (W, H), INK_BOTTOM + (255,)),
+                          Image.new("RGBA", (W, H), INK_TOP + (255,)), ramp)
+    _glow(img, (glow_x - 250, -90, glow_x + 250, H + 40), tint, 105, 85)
+    _glow(img, (-200, H - 120, 340, H + 220), tint, 55, 80)
+    mark = get_logo(min(300, H - 40), 0.045, GOLD, IVORY)      # لوجو السيرفر كعلامة مائية
+    img.alpha_composite(mark, (24, H - mark.height - 16))
+    d = ImageDraw.Draw(img)
+    for i in range(34):                                        # نجوم خافتة (أماكنها ثابتة)
+        x, y = (i * 397 + 61) % (W - 60) + 30, (i * 211 + 37) % (H - 60) + 30
+        d.point((x, y), fill=(205, 198, 226))
+        if i % 9 == 0:
+            d.ellipse((x - 1, y - 1, x + 1, y + 1), fill=(222, 214, 236))
+    edge = Image.new("RGBA", (W - 24, H - 24), GOLD + (0,))
+    edge.putalpha(_round_mask(edge.size, 22, 60, outline=1))
+    img.alpha_composite(edge, (12, 12))
+    return img
 
 
 # ═════════════════════════════ 💤 كروت الغياب (AFK) ═════════════════════════════
@@ -336,15 +344,16 @@ def render_afk_card(d: dict) -> bytes:
     start: name, update, reason, duration, block, tag, avatar • back: name, title, note, away, mentions, avatar
     notice: rows=[{name, reason, since, until, avatar}], more
     names={"id": "اسم"} لأسماء المنشن (من mention_names) • اختياري: emojis={"id": bytes} لو حبيت تحمّل صور الإيموجي بنفسك."""
-    theme = DEFAULT_THEME
     emojis = {str(k): v for k, v in (d.get("emojis") or {}).items()}
     names = {str(k): v for k, v in (d.get("names") or {}).items()}
     kind = d["kind"]
     rows = list(d.get("rows", []))[:3]
     W = CARD_W
-    H = {"start": 500, "back": 344}.get(kind) or (134 + 102 * len(rows) + (30 if d.get("more") else 0) + 24)
+    H = {"start": 470, "back": 340}.get(kind) or (126 + 106 * len(rows) + (32 if d.get("more") else 0) + 14)
     H = min(H, CARD_H)
-    img = _background(W, H, theme)
+    avatar = _open_avatar(d.get("avatar") if kind != "notice" else (rows[0].get("avatar") if rows else None))
+    tint = _tint(avatar)
+    img = _background(W, H, tint, {"start": 826, "back": 854}.get(kind, 890))
     now_ts = int(time.time())
 
     def text(x, y, raw, size, max_w, **kw):
@@ -352,68 +361,72 @@ def render_afk_card(d: dict) -> bytes:
         _rich(img, x, y, value, images, size, max_w, **kw)
 
     if kind == "start":
-        _avatar(img, 856, 112, 60, d.get("avatar"))
-        _badge(img, 856, 188, "AFK")
-        _icon(img, "moon", 742, 62, 24)
-        text(722, 63, "تحديث بيانات الغياب" if d.get("update") else "وضع الغياب", 20, 500, fill=GOLD)
-        text(754, 116, clean_name(d["name"]) or "عضو", 50, 620, weight="bold", metal=True)
-        text(754, 169, "غير متاح حاليًا في جميع السيرفرات", 21, 620, fill=MUTED)
-        _divider(img, W // 2, 214, 440)
+        _arch(img, (704, 42, 948, 420), avatar, tint)
+        _pill(img, 826, 429, "AFK")
+        _crescent(img, 640, 56, 11)
+        text(620, 57, "تحديث بيانات الغياب" if d.get("update") else "وضع الغياب", 20, 500, fill=GOLD)
+        text(652, 110, clean_name(d["name"]) or "عضو", 60, 600, weight="display")
+        text(652, 164, "غير متاح حاليًا في جميع السيرفرات", 20, 600, fill=MUTED)
 
-        _panel(img, (50, 232, 950, 336), 24)
-        _diamond(ImageDraw.Draw(img), 920, 253, 5, GOLD_HI)
-        text(906, 253, "السبب", 17, 300, fill=GOLD)
         reason, images = _prepare(d.get("reason"), emojis, names)
-        if reason:
-            lines = _wrap(reason, get_font(24, "regular"), 30, 830, 2, images)
-            for y, line in zip([299] if len(lines) == 1 else [284, 315], lines):
-                _rich(img, W // 2, y, line, images, 24, 840, anchor="m")
+        lines = _wrap(reason, _font(32, "bold"), 40, 570, 2, images) if reason else []
+        ys = [230, 278] if len(lines) == 2 else [254]
+        ImageDraw.Draw(img).rounded_rectangle((649, ys[0] - 22, 652, ys[-1] + 22), 2, fill=GOLD)
+        if lines:
+            for y, line in zip(ys, lines):
+                _rich(img, 630, y, line, images, 32, 570, weight="bold")
         else:
-            text(W // 2, 299, "غير محدد", 23, 600, fill=MUTED, anchor="m")
+            text(630, 254, "من غير سبب محدد", 28, 570, fill=MUTED)
 
+        _hairline(img, 52, 652, 320)
         dur = d.get("duration")
-        values = [("clock", "المدة", format_duration(dur) if dur else "مفتوحة حتى تعود"),
-                  ("block", "حجب المنشن", "مفعّل" if d.get("block") else "معطّل"),
-                  ("tag", "وسم الاسم", "مفعّل" if d.get("tag") else "معطّل")]
-        for i, (icon, label, value) in enumerate(values):
-            x1 = 950 - i * 307
-            _tile(img, (x1 - 286, 352, x1, 434), icon, label, value)
-        _divider(img, W // 2, 462, 440, gap=195)
+        values = [("المدة", format_duration(dur) if dur else "مفتوحة حتى تعود"),
+                  ("حجب المنشن", "مفعّل" if d.get("block") else "معطّل"),
+                  ("وسم الاسم", "مفعّل" if d.get("tag") else "معطّل")]
+        for x, (label, value) in zip((652, 396, 212), values):
+            max_w = 236 if x == 652 else 160
+            text(x, 346, label, 16, max_w, fill=MUTED)
+            text(x, 377, value, 23, max_w, weight="bold")
         # "back/" مقصودة: ترتيب العربي (RTL) بيعرضها على الكارت /back
-        text(W // 2, 462, "للعودة: اكتب أي رسالة أو استخدم back/", 16, 370, fill=MUTED, anchor="m")
+        text(652, 430, "للعودة: اكتب أي رسالة أو استخدم back/", 16, 560, fill=MUTED)
 
     elif kind == "back":
-        _avatar(img, 856, 112, 60, d.get("avatar"))
-        text(754, 76, d.get("title") or "أهلًا بعودتك", 46, 640, weight="bold", metal=True)
-        text(754, 128, clean_name(d["name"]) or "عضو", 27, 620, fill=GOLD_HI)
+        _arch(img, (762, 38, 946, 296), avatar, tint)
+        text(714, 74, d.get("title") or "أهلًا بعودتك", 52, 650, weight="display")
+        text(714, 130, clean_name(d["name"]) or "عضو", 28, 640, fill=GOLD, weight="bold")
         if d.get("note"):
-            text(754, 168, d["note"], 19, 690, fill=MUTED)
-        _divider(img, W // 2, 204, 440)
-        _tile(img, (510, 224, 950, 310), "clock", "مدة غيابك", format_duration(d["away"]))
+            text(714, 172, d["note"], 19, 660, fill=MUTED)
+        _hairline(img, 52, 714, 206)
         mentions = d.get("mentions", 0)
-        _tile(img, (50, 224, 490, 310), "mail", "الإشارات أثناء الغياب", str(mentions) if mentions else "لا يوجد")
+        for x, label, value in ((714, "مدة غيابك", format_duration(d["away"])),
+                                (340, "المنشن اللي فاتك", str(mentions) if mentions else "لا يوجد")):
+            text(x, 238, label, 17, 288, fill=MUTED)
+            text(x, 282, value, 36, 288 if x == 340 else 350, weight="display")
 
     else:   # notice
-        _icon(img, "moon", 920, 62, 36)
-        text(884, 61, "العضو غائب حاليًا" if len(rows) == 1 else "أعضاء غائبون حاليًا", 36, 700, weight="bold", metal=True)
-        text(940, 103, "تم تسجيل رسالتك، وسيطّلع عليها عند عودته", 18, 700, fill=MUTED)
-        y = 134
+        _crescent(img, 934, 54, 16)
+        text(904, 56, "العضو غائب حاليًا" if len(rows) == 1 else "أعضاء غائبون حاليًا", 38, 700, weight="display")
+        text(952, 98, "تم تسجيل رسالتك، وسيطّلع عليها عند عودته", 18, 700, fill=MUTED)
+        y = 126
         for r in rows:
-            _panel(img, (50, y, 950, y + 92), 24)
-            _avatar(img, 898, y + 46, 27, r.get("avatar"))
-            text(842, y + 30, clean_name(r["name"]) or "عضو", 26, 440, weight="bold")
-            text(842, y + 64, r.get("reason") or "بدون سبب", 20, 440, fill=MUTED)
-            left = [(y + 46, f"غائب منذ {format_duration(now_ts - r['since'])}", GOLD_HI)]
+            panel = Image.new("RGBA", (904, 94), (255, 255, 255, 0))
+            panel.putalpha(_round_mask(panel.size, 18, 14))
+            img.alpha_composite(panel, (48, y))
+            pic = _open_avatar(r.get("avatar"))
+            _arch(img, (872, y + 9, 934, y + 85), pic, _tint(pic), frame=0)
+            text(850, y + 31, clean_name(r["name"]) or "عضو", 27, 450, weight="bold")
+            text(850, y + 66, r.get("reason") or "بدون سبب", 20, 450, fill=MUTED)
+            left = [(y + 47, f"غائب منذ {format_duration(now_ts - r['since'])}", GOLD)]
             if r.get("until"):
-                left = [(y + 31, left[0][1], GOLD_HI),
-                        (y + 63, f"يعود بعد {format_duration(max(r['until'] - now_ts, 0))}", MUTED)]
+                left = [(y + 32, left[0][1], GOLD),
+                        (y + 64, f"يعود بعد {format_duration(max(r['until'] - now_ts, 0))}", MUTED)]
             for ly, value, color in left:
-                value = shape(value)
-                ImageDraw.Draw(img).text((78, ly), value, font=get_font(19, "regular"), fill=color, anchor="lm")
-            y += 102
+                ImageDraw.Draw(img).text((74, ly), shape(value), font=get_font(19, "regular"), fill=color, anchor="lm")
+            y += 106
         if d.get("more"):
-            text(W // 2, y + 8, f"…و {d['more']} آخرين", 18, 400, fill=MUTED, anchor="m")
+            text(W // 2, y + 10, f"…و {d['more']} آخرين", 18, 400, fill=MUTED, anchor="m")
 
+    img.putalpha(_round_mask((W, H), 28))                      # أركان الكارت دايرية وشفافة
     out = io.BytesIO()
-    img.convert("RGB").save(out, format="PNG", compress_level=4)
+    img.save(out, format="PNG", compress_level=4)
     return out.getvalue()

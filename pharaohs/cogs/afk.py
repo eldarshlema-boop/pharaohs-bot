@@ -276,7 +276,7 @@ class AFK(commands.Cog):
             footer="للعودة: اكتب أي رسالة أو استخدم /back",
         )
         data = {"kind": "start", "name": clean_name(user.display_name) or user.name, "update": bool(existing), "reason": clean,
-                "duration": duration, "block": block, "tag": tag, "avatar": await _member_avatar(user)}
+                "duration": duration, "block": block, "tag": tag, "avatar": await _member_avatar(user, 512)}
         return await self._card(data, fallback)
 
     async def _deactivate(self, uid: int) -> dict | None:
@@ -351,7 +351,7 @@ class AFK(commands.Cog):
             "kind": "back", "name": clean_name(getattr(user, "display_name", None) or getattr(user, "name", "") or "") or "عضو",
             "title": re.sub(r"^[^\w\u0600-\u06FF]+", "", title).strip() or "أهلًا بعودتك",
             "note": note, "away": time.time() - entry["since"], "mentions": entry["mentions"],
-            "avatar": await _member_avatar(user) if user is not None else None,
+            "avatar": await _member_avatar(user, 512) if user is not None else None,
         }
         return await self._card(data, fallback, fields=[(f.name, f.value, f.inline) for f in fallback.fields])
 

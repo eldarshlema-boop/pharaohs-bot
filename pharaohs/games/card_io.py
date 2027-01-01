@@ -25,9 +25,9 @@ async def games_hall_image() -> bytes:
     return data
 
 
-async def _member_avatar(member: Any) -> bytes | None:
+async def _member_avatar(member: Any, size: int = 256) -> bytes | None:
     try:
-        return await member.display_avatar.replace(size=256, format="png").read()
+        return await member.display_avatar.replace(size=size, format="png").read()
     except Exception:
         return None
 
