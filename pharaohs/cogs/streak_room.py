@@ -1,4 +1,4 @@
-"""روم الستريك: أول رسالة في اليوم بتسجّل الستريك، والرقم بيظهر جنب اسم العضو.
+"""روم الستريك: أول صورة أو ستيكر في اليوم بتسجّل الستريك، والرقم بيظهر جنب اسم العضو.
 
 وكل يوم بتوقيت القاهرة: «يوم جديد» بمنشن everyone، وبعدين تنبيه للي سلسلتهم هتقع (المواعيد في config/progression.py).
 الروم بيتحدد بـ /setup channel (روم الستريك). من غير روم، الستريك بيتحسب من أي نشاط زي الأول ومفيش رسايل.
@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import io
+import re
 from typing import TYPE_CHECKING
 
 import discord
@@ -14,7 +15,7 @@ from discord.ext import commands, tasks
 from pharaohs.cards.base import render_limited
 from pharaohs.cards.streak_cards import render_new_day_card, render_reminder_card
 from pharaohs.cogs.guild_approval import is_approved
-from pharaohs.config.progression import STREAK_NEW_DAY_HOUR, STREAK_REMINDER_HOURS
+from pharaohs.config.progression import STREAK_EMOJI, STREAK_NEW_DAY_HOUR, STREAK_REMINDER_HOURS
 from pharaohs.logsetup import log
 from pharaohs.utils import guild_settings as gs
 from pharaohs.utils.helpers import day_key, now
@@ -44,6 +45,49 @@ def _mention_chunks(members: list[discord.Member], limit: int = 1800) -> list[st
         chunks[-1] += m.mention + " "
     return [c.strip() for c in chunks if c]
 
+_GIF_LINK_RE = re.compile(r"https?://(?:[\w-]+\.)?(?:tenor\.com|giphy\.com)/\S+", re.IGNORECASE)
+_IMAGE_EXT = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+
+
+def _has_media(message: discord.Message) -> bool:
+    """ستيكر، أو صورة مرفوعة، أو GIF من زرار الـ GIF."""
+    if message.stickers or _GIF_LINK_RE.search(message.content):
+        return True
+    return any(
+        (a.content_type or "").startswith("image/") or a.filename.lower().endswith(_IMAGE_EXT)
+        for a in message.attachments
+    )
+
+
+def _server_emoji(guild: discord.Guild) -> discord.Emoji | str:
+    """STREAK_EMOJI لو موجود، وإلا أي إيموجي سيرفر اسمه فيه streak أو fire، وإلا 🔥."""
+    usable = [e for e in guild.emojis if e.is_usable()]
+    wanted = STREAK_EMOJI.lower()
+    for e in usable:
+        if wanted and wanted in (e.name.lower(), str(e.id)):
+            return e
+    return next((e for e in usable if "streak" in e.name.lower() or "fire" in e.name.lower()), "🔥")
+
+
+def _streak_embed(member: discord.Member, streak: int, best: int, xp: int, emoji: discord.Emoji | str) -> discord.Embed:
+    goal = next((g for g in (7, 30, 100, 365) if g > streak), streak + 100)
+    filled = int(streak / goal * 12)
+    emb = discord.Embed(
+        title="تم تسجيل الستريك!",
+        description=f"## {emoji} {streak} يوم\n{member.mention}\n`{'▰' * filled}{'▱' * (12 - filled)}` {streak}/{goal}",
+        color=0xF5A623,
+        timestamp=discord.utils.utcnow(),
+    )
+    emb.set_author(name=member.display_name, icon_url=member.display_avatar.url)
+    emb.set_thumbnail(url=member.display_avatar.url)
+    emb.add_field(name="⏮️ السابق", value=f"**{streak - 1}**")
+    emb.add_field(name="🔥 الحالي", value=f"**{streak}**")
+    emb.add_field(name="🏆 الأفضل", value=f"**{best}**")
+    if xp:
+        emb.add_field(name="✨ المكافأة", value=f"**+{xp} XP**", inline=False)
+    emb.set_footer(text="ارجع بكرة بصورة أو ستيكر عشان سلسلتك تكمل", icon_url=member.guild.icon.url if member.guild.icon else None)
+    return emb
+
 
 class StreakRoom(commands.Cog):
     def __init__(self, bot: "PharaohsBot") -> None:
@@ -67,19 +111,27 @@ class StreakRoom(commands.Cog):
         journey = self.bot.get_cog("Journey")
         if journey is None:
             return
+        if not _has_media(message):   # الكلام العادي مبيسجلش يوم
+            return
         counted, streak, bonus = await journey.touch_streak(member)  # type: ignore[attr-defined]
 
-        # بنظبط الاسم مع كل رسالة (مش أول رسالة بس) عشان لو حد غيّره يرجع
+        # بنظبط الاسم مع كل صورة/ستيكر (مش أول مرة بس) عشان لو حد غيّره يرجع
         if streak > 0 and await apply_streak_nick(member, streak):
             await self.db.execute(
                 "INSERT OR IGNORE INTO streak_nicks (guild_id, user_id) VALUES (?,?)", (guild.id, member.id)
             )
         if not counted:
             return
+        emoji = _server_emoji(guild)
         try:
-            await message.add_reaction("🔥")
+            await message.add_reaction(emoji)
+        except discord.HTTPException:
+            log.warning("Could not react to streak message in %s", message.channel.id)
+        best = (await self.db.get_member(guild.id, member.id))["best_streak"]
+        try:
             await message.reply(
-                f"🔥 سلسلتك بقت **{streak}** يوم", delete_after=15, allowed_mentions=discord.AllowedMentions.none()
+                embed=_streak_embed(member, streak, best, bonus, emoji),
+                mention_author=False, allowed_mentions=discord.AllowedMentions.none(),
             )
         except discord.HTTPException:
             log.warning("Could not confirm streak in %s", message.channel.id)
@@ -155,7 +207,7 @@ class StreakRoom(commands.Cog):
     async def _post_new_day(self, guild: discord.Guild, room: discord.TextChannel) -> None:
         png = await self._new_day(guild)
         await room.send(
-            f"@everyone\n**يوم جديد في الستريك 🔥** ابعت رسالة في {room.mention} وسجّل يومك.",
+            f"@everyone\n**يوم جديد في الستريك 🔥** ابعت صورة أو ستيكر في {room.mention} وسجّل يومك.",
             file=discord.File(io.BytesIO(png), filename="new-day.png"),
             allowed_mentions=discord.AllowedMentions(everyone=True),
         )

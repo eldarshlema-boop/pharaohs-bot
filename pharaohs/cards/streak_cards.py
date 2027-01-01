@@ -76,7 +76,7 @@ def render_reminder_card(d: dict) -> bytes:
         _put_flame(c, x0 + 38, y + 40, 24, streak)
         c.title(x0 + 88, y + 40, str(streak), 36, max_w=62)
 
-    foot = "رسالة واحدة في روم الستريك تنقذ سلسلتك"
+    foot = "صورة أو ستيكر في روم الستريك تنقذ سلسلتك"
     if extra > 0:
         foot += f"، وفيه {count_word(extra, 'عضو كمان', 'عضوين كمان', 'أعضاء كمان', 'عضو كمان')}"
     c.text(500, c.H - 42, foot, 21, c.soft, weight="regular", max_w=900)

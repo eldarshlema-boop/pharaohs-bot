@@ -112,7 +112,7 @@ class StreakView(discord.ui.View):
     @discord.ui.button(label="كيف يعمل؟", emoji="📖", style=discord.ButtonStyle.secondary)
     async def how(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         room = gs.channel(interaction.guild, "streak") if interaction.guild else None
-        rule = f"ابعت رسالة في {room.mention} كل يوم عشان سلسلتك تزيد." if room else "أي نشاط في اليوم بيزوّد سلسلتك يوم."
+        rule = f"ابعت صورة أو ستيكر في {room.mention} كل يوم عشان سلسلتك تزيد." if room else "أي نشاط في اليوم بيزوّد سلسلتك يوم."
         await interaction.response.send_message(
             f"🔥 **الستريك** = أيام ورا بعض. {rule}\n"
             f"• كل يوم متتالي بيزوّد بونص الهدية اليومية (+{DAILY_STREAK_BONUS} لكل يوم) ومكافأة XP، لحد **{MAX_STREAK_BONUS_DAYS}** يوم.\n"
