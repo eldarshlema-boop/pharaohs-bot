@@ -39,7 +39,8 @@ NEWCOMER_DAYS = 3
 
 MAX_STREAK_BONUS_DAYS = 10
 # اسم أو ID إيموجي السيرفر اللي البوت يتفاعل بيه على صورة الستريك
-STREAK_EMOJI = "streak"
+STREAK_EMOJI = "
+1588558996888092684"
 # مواعيد رسايل روم الستريك بتوقيت القاهرة (الساعة من 0 لـ 23)
 STREAK_NEW_DAY_HOUR = 0                       # «يوم جديد» + منشن everyone
 STREAK_REMINDER_HOURS = (12, 21)              # تنبيه اللي سلسلتهم هتقع، والتاني «آخر تنبيه»
