@@ -131,6 +131,9 @@ def render(text: str, **kw: Any) -> str:
 
 
 # ═════════════════════════════ الواجهات الدايمة ═════════════════════════════
+MOVE_TAG = re.compile(r"\[OPEN_(?:TICKET\s*:\s*([^\]\n]+)|(PARTNERSHIP))\]")
+
+
 class PanelView(discord.ui.View):
     """القايمة المنسدلة بتاعة لوحة التذاكر (دايمة: بتفضل شغالة بعد إعادة التشغيل)."""
 
@@ -243,6 +246,7 @@ class Tickets(commands.Cog):
         self.store = TicketStore(bot.db)
         self.apply = Applications(self, ControlView)
         self._claim_lock = asyncio.Lock()
+        self._moving: set[int] = set()                    # تذاكر بيتم تحويلها دلوقتي
         self._cooldown: dict[int, float] = {}
         self._closing: dict[int, asyncio.Task] = {}       # channel_id → مهمة الحذف بعد القفل
         self._channels: dict[int, int] = {}               # channel_id → ticket_id (التذاكر المفتوحة)
@@ -597,6 +601,94 @@ class Tickets(commands.Cog):
         e.add_field(name="صاحبها", value=user.mention).add_field(name="الرقم", value=f"#{number:04d}")
         await self.send_log(guild, cfg, e)
 
+    # ───── التحويل لتذكرة تانية ─────
+    @commands.Cog.listener("on_message")
+    async def _move_listener(self, message: discord.Message) -> None:
+        """لو رد المساعد فيه العلامة: نشيلها، نفتح التذكرة المطلوبة، ونقفل التذكرة الغلط."""
+        guild, ch = message.guild, message.channel
+        if guild is None or self.bot.user is None or message.author.id != self.bot.user.id:
+            return
+        if not isinstance(ch, discord.TextChannel) or ch.id not in self._channels:
+            return
+        embed = message.embeds[0] if message.embeds else None
+        found = MOVE_TAG.search(embed.description or "") if embed else None
+        if embed is None or found is None:
+            return
+        wanted = (found.group(1) or "شراك").replace("*", "").strip()
+        embed.description = MOVE_TAG.sub("", embed.description).replace("****", "").strip() or "تمام."
+        try:
+            await message.edit(embed=embed)
+        except discord.HTTPException:
+            pass
+        if ch.id in self._moving:
+            return
+        self._moving.add(ch.id)
+        try:
+            await self._move_ticket(guild, ch, wanted)
+        finally:
+            self._moving.discard(ch.id)
+
+    async def _move_ticket(self, guild: discord.Guild, old: discord.TextChannel, wanted: str) -> None:
+        ticket = await self.store.by_channel(old.id)
+        if not ticket or ticket["status"] != "open":
+            return
+        user = guild.get_member(ticket["user_id"])
+        types = await self.store.types(guild.id)   # الاسم المطابق الأول، وبعدين الاسم اللي يحتويه
+        ttype = next((t for t in types if t["label"].strip() == wanted), None) or next(
+            (t for t in types if wanted and wanted in t["label"]), None)
+        if user is None or ttype is None:
+            log.warning("ticket move: member or ticket type not found in guild %s", guild.id)
+            return await self._notice(old, "معرفتش أفتح التذكرة، افتحها من لوحة التذاكر.")
+        if ticket.get("type_id") == ttype["id"]:
+            return   # إحنا أصلًا في النوع المطلوب
+
+        row = await self.db.fetchone(
+            "SELECT channel_id FROM tickets WHERE guild_id=? AND user_id=? AND type_id=? AND status='open'",
+            (guild.id, user.id, ttype["id"]))
+        channel = guild.get_channel(row["channel_id"] or 0) if row else None
+        if channel is None:
+            channel = await self._create_for(guild, user, ttype)
+            if channel is None:
+                return await self._notice(old, "معرفتش أفتح التذكرة، افتحها من لوحة التذاكر.")
+        else:
+            await channel.send(user.mention, allowed_mentions=discord.AllowedMentions(users=[user]))
+
+        await self._notice(old, f"تذكرتك الجديدة: {channel.mention}")
+        await self.close_ticket(guild, old, ticket, guild.me, f"اتحولت لتذكرة {ttype['label']}", notify_owner=False)
+
+    async def _create_for(self, guild: discord.Guild, user: discord.Member, ttype: dict[str, Any]) -> discord.TextChannel | None:
+        """فتح تذكرة من غير تفاعل، ومن غير منشن للإدارة."""
+        cfg = await self.store.config(guild.id)
+        roles = await self.staff_roles_for(guild, cfg, ttype)
+        number = await self.store.next_number(guild.id)
+        category = await self._category(guild, cfg)
+        try:
+            channel = await guild.create_text_channel(
+                f"{slug(ttype['label'])}-{number:04d}", category=category,
+                overwrites=self._overwrites(guild, user, roles),
+                topic=f"تذكرة {ttype['label']} • صاحبها {user} ({user.id})", reason=f"تحويل تذكرة {user}")
+        except discord.HTTPException as e:
+            log.warning("ticket move: couldn't create channel: %s", e)
+            return None
+        tid = await self.store.create(guild.id, user.id, ttype["id"], ttype["label"], channel.id, number)
+        self._channels[channel.id] = tid
+        ticket = await self.store.by_id(tid)
+        assert ticket is not None
+        msg = await channel.send(content=user.mention, embed=self.ticket_embed(guild, ticket, ttype, cfg),
+                                 view=ControlView(self, None, bool(cfg["claim"])),
+                                 allowed_mentions=discord.AllowedMentions(users=[user], roles=False))
+        try:
+            await msg.pin()
+        except discord.HTTPException:
+            pass
+        assistant: Any = self.bot.get_cog("TicketAI")
+        if assistant is not None:
+            await assistant.on_opened(channel, ticket, False)
+        e = discord.Embed(title="🎫 تذكرة جديدة", color=0x2ECC71, description=f"{channel.mention} • **{ttype['label']}**")
+        e.add_field(name="صاحبها", value=user.mention).add_field(name="الرقم", value=f"#{number:04d}")
+        await self.send_log(guild, cfg, e)
+        return channel
+
     # ───── اللوج والنسخة ─────
     async def send_log(self, guild: discord.Guild, cfg: dict[str, Any], embed: discord.Embed, file: discord.File | None = None) -> None:
         ch = guild.get_channel(cfg.get("log_channel_id") or 0)
@@ -672,7 +764,8 @@ class Tickets(commands.Cog):
         await interaction.response.send_message("⏳ بقفل التذكرة وبجهّز النسخة…", ephemeral=True)
         await self.close_ticket(guild, ch, ticket, interaction.user, reason)
 
-    async def close_ticket(self, guild: discord.Guild, ch: discord.TextChannel, ticket: dict[str, Any], closer: discord.abc.User | None, reason: str) -> None:
+    async def close_ticket(self, guild: discord.Guild, ch: discord.TextChannel, ticket: dict[str, Any], closer: discord.abc.User | None, reason: str,
+                           notify_owner: bool = True) -> None:
         cfg = await self.store.config(guild.id)
         delay = int(cfg["close_delay"])
         await self.store.close(ticket["id"], closer.id if closer else None, reason, int(time.time()) + delay)
@@ -705,7 +798,7 @@ class Tickets(commands.Cog):
             await self.send_log(guild, cfg, e, discord.File(io.BytesIO(file.fp.getvalue()), filename=file.filename))  # type: ignore[union-attr]
         else:
             await self.send_log(guild, cfg, e)
-        if cfg["dm_transcript"] and owner is not None and not owner.bot:
+        if notify_owner and cfg["dm_transcript"] and owner is not None and not owner.bot:
             await self._dm_owner(guild, owner, ticket, file, reason, bool(cfg["rating"]))
         msg = discord.Embed(color=0xE74C3C, title="🔒 التذكرة اتقفلت",
                             description=(f"اتقفلت بواسطة {closer.mention}" if closer else "اتقفلت تلقائيًا لعدم النشاط")
