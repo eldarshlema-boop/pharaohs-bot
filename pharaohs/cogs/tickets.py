@@ -14,6 +14,7 @@ import json
 import os
 import re
 import time
+import unicodedata
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -159,6 +160,26 @@ def wanted_type(texts: list[str], labels: list[str]) -> str | None:
         if hits:
             return max(hits, key=lambda l: len(_words(l)))
     return None
+
+
+GIRL_WORDS = ("بنت", "بنات", "انثى", "أنثى", "فتاة", "فتيات", "آنسة", "girl", "girls", "female")
+GIRL_ONLY_MSG = "🚫 تذكرة توثيق البنات للي معاه رول بنت بس."
+
+
+def _plain(text: str) -> set[str]:
+    """بيفك الخطوط المزخرفة والتطويل والتشكيل من أسامي الرولات."""
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(c for c in text if not unicodedata.combining(c) and c != "ـ")
+    return _words(text.replace("_", " "))
+
+
+def girl_only_blocked(label: str, role_names: list[str]) -> bool:
+    """True لو دي تذكرة توثيق بنت والعضو معهوش رول بنت."""
+    words = _plain(label)
+    girls = set().union(*(_plain(w) for w in GIRL_WORDS))
+    if not (words & _plain("توثيق") and words & girls):
+        return False
+    return not any(_plain(name) & girls for name in role_names)
 
 
 # ═════════════════════════════ الواجهات الدايمة ═════════════════════════════
@@ -560,13 +581,20 @@ class Tickets(commands.Cog):
         guild, user = interaction.guild, interaction.user
         if guild is None or not isinstance(user, discord.Member):
             return
-        try:   # بنرجّع القايمة لحالتها الأولى (عشان الاختيار ميفضلش ظاهر) وده كمان بيرد على التفاعل فورًا
+        started = time.monotonic()
+        try:   # أول حاجة نرد على ديسكورد، قبل أي قراية من الداتابيز
             if answers is None:
-                await interaction.response.edit_message(view=await self.view_for(guild.id, interaction.message.id if interaction.message else 0))
+                await interaction.response.defer()
             else:   # جاي من فورم
                 await interaction.response.defer(ephemeral=True, thinking=True)
-        except discord.HTTPException:
-            pass
+        except discord.HTTPException as e:
+            log.warning("tickets: ack failed after %.1fs: %s", time.monotonic() - started, e)
+        log.info("tickets: ack %.2fs (gateway latency %.2fs)", time.monotonic() - started, self.bot.latency)
+        if answers is None and interaction.message:   # نرجّع القايمة لحالتها الأولى
+            try:
+                await interaction.message.edit(view=await self.view_for(guild.id, interaction.message.id))
+            except discord.HTTPException:
+                pass
 
         async def say(msg: str) -> None:
             try:
@@ -578,6 +606,8 @@ class Tickets(commands.Cog):
         ttype = await self.store.get_type(type_id)
         if not ttype or ttype["guild_id"] != guild.id:
             return await say("❌ النوع ده مبقاش موجود، اطلب من الإدارة تحدّث اللوحة.")
+        if girl_only_blocked(ttype["label"], [r.name for r in user.roles]):
+            return await say(GIRL_ONLY_MSG)
         wait = OPEN_COOLDOWN - (time.monotonic() - self._cooldown.get(user.id, 0.0))
         if wait > 0:
             return await say(f"⏳ استنى {int(wait) + 1} ثواني وجرّب تاني.")
@@ -608,6 +638,7 @@ class Tickets(commands.Cog):
                  and type_id != INTERVIEW_TYPE)   # المساعد هو اللي هينادي إداري لما يحتاج
         pinged = [] if quiet else roles
         mentions = " ".join([user.mention, *(r.mention for r in pinged)])
+        log.info("tickets: channel ready after %.2fs", time.monotonic() - started)
         await say(f"✅ اتفتحت تذكرتك: {channel.mention}")   # بنرد على العضو قبل ما نرسم الكارت
         try:
             card = await asyncio.wait_for(self.ticket_card_file(guild, user, ticket, cfg), 4)
@@ -652,7 +683,7 @@ class Tickets(commands.Cog):
             wanted = await self._asked_type(guild, ch, message)
             if wanted is None:
                 return
-            embed.description = f"تمام، هفتحلك تذكرة **{wanted}** حالًا."
+            embed.description = f"ثانية واحدة، بشوف تذكرة **{wanted}**."
         try:
             await message.edit(embed=embed)
         except discord.HTTPException:
@@ -694,6 +725,8 @@ class Tickets(commands.Cog):
             return await self._notice(old, "معرفتش أفتح التذكرة، افتحها من لوحة التذاكر.")
         if ticket.get("type_id") == ttype["id"]:
             return   # إحنا أصلًا في النوع المطلوب
+        if girl_only_blocked(ttype["label"], [r.name for r in user.roles]):
+            return await self._notice(old, GIRL_ONLY_MSG)
 
         row = await self.db.fetchone(
             "SELECT channel_id FROM tickets WHERE guild_id=? AND user_id=? AND type_id=? AND status='open'",

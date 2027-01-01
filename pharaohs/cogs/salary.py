@@ -1,7 +1,7 @@
 """نظام رواتب الإدارة: كل سيرفر بيعرّف رتبه بكلام عادي، والراتب بيتحسب على الشغل، والكشف بينزل كل أسبوع في روم.
 
 المكان: pharaohs/cogs/salary.py
-بيستخدم مفاتيح Gemini العادية اللي في .env. (SALARY_AI_URL/KEY/MODEL اختياريين).
+بيستخدم نفس مفاتيح الـ AI بتاعة الشات (cogs/ai_chat.py)، من غير أي إعداد زيادة.
 """
 from __future__ import annotations
 
@@ -10,16 +10,16 @@ import json
 import logging
 import math
 import os
-import re
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-import aiohttp
 import aiosqlite
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
+
+from pharaohs.utils.ai_keys import AllKeysExhausted
 
 log = logging.getLogger(__name__)
 
@@ -64,28 +64,6 @@ Reply with JSON only, either {"ask": "question"} or:
  "penalties": [{"name": "إنذار", "amount": 500}],
  "max_salary": null}}
 "base" stays 0 unless the admin explicitly states a fixed part. "amount" is paid for every "per" units."""
-
-
-GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-
-
-def _ai_targets() -> list[tuple[str, str, str]]:
-    """(url, key, model) من مفاتيح البوت العادية. SALARY_AI_* اختياري ولو موجود بيتجرب الأول."""
-    targets: list[tuple[str, str, str]] = []
-    url, key, model = (os.getenv(f"SALARY_AI_{n}", "").strip() for n in ("URL", "KEY", "MODEL"))
-    if url and key and model:
-        targets.append((url, key, model))
-    gemini_model = os.getenv("GEMINI_MODEL", "").strip() or "gemini-flash-latest"
-    seen: set[str] = set()
-    for name, value in sorted(os.environ.items()):
-        upper = name.upper()
-        if upper.startswith("SALARY_") or not ("KEY" in upper or "GEMINI" in upper):
-            continue
-        for k in re.split(r"[\s,;]+", value.strip().strip("\"'")):
-            if k.startswith(("AIza", "AQ.")) and k not in seen:
-                seen.add(k)
-                targets.append((GEMINI_URL, k, gemini_model))
-    return targets
 
 
 # ───────── قواعد الحساب ─────────
@@ -285,26 +263,18 @@ class Salary(commands.GroupCog, group_name="salary", group_description="روات
 
     # ───── الذكاء الاصطناعي ─────
     async def _ask_ai(self, history: list[dict]) -> dict:
-        targets = _ai_targets()
-        if not targets:
-            raise RuntimeError("مفيش مفتاح AI في ملف .env")
-        messages = [{"role": "system", "content": SYSTEM_PROMPT}, *history]
-        status: Any = None
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as session:
-            for url, key, model in targets:   # المفتاح اللي يفشل بنجرب اللي بعده
-                try:
-                    async with session.post(url, json={"model": model, "temperature": 0, "messages": messages},
-                                            headers={"Authorization": f"Bearer {key}"}) as res:
-                        if res.status != 200:
-                            status = res.status
-                            continue
-                        data = await res.json()
-                except (aiohttp.ClientError, asyncio.TimeoutError):
-                    status = "اتصال"
-                    continue
-                text = data["choices"][0]["message"]["content"]
-                return json.loads(text[text.find("{"):text.rfind("}") + 1])
-        raise RuntimeError(f"كل مفاتيح الـ AI مش شغالة دلوقتي (آخر خطأ: {status})")
+        """نفس مفاتيح وموديلات الشات (بتاعة .env واللي من لوحة التحكم) عن طريق كوج AIChat."""
+        ai: Any = self.bot.get_cog("AIChat")
+        if ai is None or ai.client is None:
+            raise RuntimeError("الذكاء الاصطناعي مش متفعّل، ضيف مفتاح من لوحة التحكم.")
+        try:
+            text = await asyncio.wait_for(ai._complete(SYSTEM_PROMPT, list(history), 2000), 90)
+        except AllKeysExhausted:
+            raise RuntimeError("كل مفاتيح الـ AI خلصت دلوقتي، جرّب كمان شوية.") from None
+        except Exception as e:
+            log.exception("salary AI call failed")
+            raise RuntimeError("خدمة الـ AI مردتش، جرّب تاني كمان شوية.") from e
+        return json.loads(text[text.find("{"):text.rfind("}") + 1])
 
     # ───── الأوامر ─────
     async def _is_manager(self, interaction: discord.Interaction) -> bool:
