@@ -120,9 +120,23 @@ class StreakRoom(commands.Cog):
             await self.db.execute(
                 "INSERT OR IGNORE INTO streak_nicks (guild_id, user_id) VALUES (?,?)", (guild.id, member.id)
             )
-        if not counted:
-            return
         emoji = _server_emoji(guild)
+        if not counted:   # متسجل النهارده: نقوله بدل ما نسكت
+            done = discord.Embed(
+                title="استريكك متسجل بالفعل ✅",
+                description=f"{member.mention} سجّلت يومك النهارده خلاص.\n## {emoji} {streak} يوم\nارجع بكرة عشان تزوّدها.",
+                color=0x5865F2,
+            )
+            done.set_thumbnail(url=member.display_avatar.url)
+            try:
+                await message.add_reaction(emoji)
+                await message.reply(
+                    embed=done, mention_author=False, delete_after=30,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+            except discord.HTTPException:
+                log.warning("Could not answer repeated streak in %s", message.channel.id)
+            return
         try:
             await message.add_reaction(emoji)
         except discord.HTTPException:
