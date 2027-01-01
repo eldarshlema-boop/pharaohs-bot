@@ -13,18 +13,16 @@ from pharaohs.cards.base import (
     _circle_avatar,
     _diamond,
     _fade_hline,
-    _fade_vline,
     _fit_font,
     _grad_text,
     _lerp_color,
-    _pct_pill,
-    _ratio_text,
     clean_name,
     get_font,
     get_logo,
     get_theme,
     shape,
 )
+from pharaohs.cards.clean import CleanCard
 from pharaohs.cards.profile import _lux_over, _lux_under, _theme_hilite
 from pharaohs.config.economy import CURRENCY_NAME
 from pharaohs.logsetup import log
@@ -159,120 +157,30 @@ def render_daily_card(d: dict, avatar_bytes: bytes | None) -> bytes:
 
 
 # ═════════════════════════════ ⚡ كارت المستوى الأسبوعي (مستوي) ═════════════════════════════
-LVC_W, LVC_H = 1000, 440
-
-
-def _level_background(theme: "CardTheme", custom, opacity: float) -> "Image.Image":
-    img = _lux_under(theme.key).crop((0, 30, CARD_W, 30 + LVC_H))
-    if isinstance(custom, Image.Image) or custom:   # 🖼️ نفس صورة العضو الشفافة بتاعة البروفايل
-        try:
-            pic = custom if isinstance(custom, Image.Image) else Image.open(io.BytesIO(custom))   # type: ignore[arg-type]
-            pic = pic.convert("RGBA").resize((LVC_W, LVC_H), Image.Resampling.LANCZOS)
-            pic.putalpha(pic.getchannel("A").point(lambda v: int(v * max(0.0, min(1.0, opacity)))))
-            img = Image.alpha_composite(img, pic)
-            scrim = int(min(150, 40 + 120 * max(0.0, min(1.0, opacity))))
-            img = Image.alpha_composite(img, Image.new("RGBA", (LVC_W, LVC_H), (0, 0, 0, scrim)))
-        except Exception:
-            log.exception("Custom card image failed to render on the level card, skipping it")
-    return Image.alpha_composite(img, _lux_over(theme.key, LVC_W, LVC_H))
-
-
 def render_level_card(d: dict, avatar_bytes: bytes | None) -> bytes:
-    """كارت المستوى الأسبوعي (PNG) بنفس ثيم كروت السيرفر: رقم المستوى الكبير + صورة العضو بحلقة تقدم + شريط XP + 3 خانات تحت."""
-    W, H = LVC_W, LVC_H
-    theme = get_theme(d.get("theme"))
-    frame = FRAMES.get(d.get("frame") or "")
-    LIGHT, ACCENT, DARK = theme.light, theme.accent, theme.dark
-    LABEL = _lerp_color(theme.label, theme.bg_left, 0.22)
-    HILITE = _theme_hilite(theme)
-    white = (255, 255, 255)
-    img = _level_background(theme, d.get("bg_image"), d.get("bg_opacity", 0.35))
-
+    """كارت المستوى الأسبوعي (PNG): الصورة والاسم، رقم المستوى، شريط XP، وصف إحصائيات."""
+    c = CleanCard(d, 400)
     lvl, wxp, nxt = d["level"], d["xp_week"], d["next_xp"]
     base = weekly_level_xp(lvl)
-    ratio = 1.0 if not nxt else min(max((wxp - base) / max(nxt - base, 1), 0), 1)
+    ratio = 1.0 if not nxt else (wxp - base) / max(nxt - base, 1)
 
-    # ───── صورة العضو + حلقة التقدم + كبسولة LVL ─────
-    CX, CY, R = 850, 138, 70
-    _PulseGlow((CX, CY), 100, frame.glow if frame else ACCENT, 150, 18).paste(img, 0.8)
-    ring = _ProgressRing(CX, CY, 73, 84, ratio, dark=DARK, light=LIGHT, hilite=HILITE,
-                         track=tuple(int(c * 0.16) for c in ACCENT), rim=frame.ring if frame else LIGHT,
-                         outer=frame.outer if frame else None, outer_r=93)
-    img.alpha_composite(ring.frame(0, shimmer=False), ring.box)
-    img.alpha_composite(_circle_avatar(avatar_bytes, R * 2), (CX - R, CY - R))
-    pill = _pct_pill(f"LVL {lvl}", LIGHT)
-    img.alpha_composite(pill, (CX - pill.width // 2, CY + 86 - pill.height // 2))
+    c.avatar(avatar_bytes, 878, 112, 66)
+    c.title(774, 88, clean_name(d.get("name") or "") or "عضو", 48, "rm", max_w=470)
+    c.text(774, 140, f"مرحلة {d['stage_name']}", 24, c.theme.light, "rm", "regular", max_w=470)
 
-    ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    od = ImageDraw.Draw(ov)
-    tmp = ImageDraw.Draw(img)
-    post: list[tuple] = []
-    RX = 735   # الحافة اليمين لعمود الاسم
+    c.title(140, 100, str(lvl), 112, max_w=200)
+    c.text(140, 176, "المستوى الأسبوعي", 20, c.muted, weight="regular")
 
-    # ───── الرقم الكبير (شمال) ─────
-    num = str(lvl)
-    nf = _fit_font(tmp, num, 250, 150)
-    post.append(("grad", (190, 138), num, nf, "mm"))
-    post.append(("text", (190, 222), shape("المستوى"), get_font(26, "regular"), LABEL, "mm"))
-    _fade_vline(ov, 360, 64, 232, LIGHT, 80)
+    c.text(960, 222, f"باقي {max(nxt - wxp, 0):,} XP للمستوى {lvl + 1}" if nxt else "وصلت لأعلى مستوى أسبوعي",
+           19, c.soft, "rm", "regular")
+    c.text(500, 222, f"{wxp:,} / {nxt:,} XP" if nxt else f"{wxp:,} XP", 20)
+    c.text(40, 222, f"التصفير بعد {d['reset_text']}", 19, c.muted, "lm", "regular", max_w=300)
+    c.bar(40, 960, 244, ratio, c.theme.light)
 
-    # ───── العنوان + الاسم + المرحلة ─────
-    bx, by = RX, 66     # صاعقة صغيرة قبل العنوان
-    od.polygon([(bx - 2, by - 12), (bx - 12, by + 2), (bx - 7, by + 2), (bx - 10, by + 13), (bx + 1, by - 2), (bx - 4, by - 2)],
-               fill=LIGHT + (255,))
-    post.append(("text", (RX - 20, 74), shape("المستوى الأسبوعي"), get_font(20, "regular"), LABEL, "rs"))
-    name = shape(clean_name(d["name"]) or "عضو")
-    post.append(("name", (RX, 124), name, _fit_font(tmp, name, 340, 48), "rs"))
-    post.append(("text", (RX, 160), shape(f"مرحلة {d['stage_name']}"), get_font(24, "regular"), LIGHT, "rs"))
-
-    # ───── كبسولات: الاستمرارية + الترتيب ─────
-    rank_txt = f"#{d['rank']} / {d['total']}" if d.get("rank") else "—"
-    xr = RX
-    for text in (f"الاستمرارية {d['streak']} يوم", f"الترتيب {rank_txt}"):
-        t = shape(text)
-        f = get_font(20, "bold")
-        w = int(tmp.textlength(t, font=f)) + 34
-        od.rounded_rectangle((xr - w, 178, xr, 212), radius=17, fill=(0, 0, 0, 90), outline=LIGHT + (200,), width=2)
-        post.append(("text", (xr - w / 2, 196), t, f, white, "mm"))
-        xr -= w + 10
-
-    # ───── شريط التقدم ─────
-    BX0, BX1, BY = 60, 940, 288
-    xp_txt = f"{wxp:,} / {nxt:,} XP" if nxt else f"{wxp:,} XP"
-    post.append(("text", (BX0, 266), xp_txt, get_font(21, "bold"), white, "ls"))
-    right = shape(f"{_ratio_text(ratio)} نحو المستوى {lvl + 1}") if nxt else shape("وصلت لأعلى مستوى أسبوعي!")
-    post.append(("text", (BX1, 266), right, get_font(20, "regular"), LABEL, "rs"))
-    od.rounded_rectangle((BX0, BY - 6, BX1, BY + 6), radius=6, fill=tuple(int(c * 0.3) for c in ACCENT) + (255,))
-    if ratio > 0:
-        od.rounded_rectangle((BX0, BY - 6, max(BX0 + 14, BX0 + (BX1 - BX0) * ratio), BY + 6), radius=6, fill=LIGHT + (255,))
-
-    # ───── 3 خانات تحت: إجمالي الخبرة / الرصيد / التصفير ─────
-    cards = [
-        ("إجمالي الخبرة", f"{d['xp_total']:,}", LIGHT),
-        ("الرصيد", f"{d['coins']:,}", white),
-        ("التصفير بعد", d["reset_text"], white),
-    ]
-    CY0, CY1 = 322, 402
-    for i, (label, value, color) in enumerate(cards):
-        x1 = 940 - i * 300
-        x0 = x1 - 280
-        od.rounded_rectangle((x0, CY0, x1, CY1), radius=22, fill=(0, 0, 0, 92), outline=LIGHT + (110,), width=2)
-        post.append(("text", (x1 - 20, CY0 + 24), shape(label), get_font(19, "regular"), LABEL, "rm"))
-        v = shape(value)
-        post.append(("text", (x1 - 20, CY0 + 56), v, _fit_font(tmp, v, 240, 34), color, "rm"))
-
-    img.alpha_composite(ov)
-    for item in post:
-        kind = item[0]
-        if kind == "text":
-            _, xy, text, font, fill, anchor = item
-            ImageDraw.Draw(img).text(xy, text, font=font, fill=fill, anchor=anchor)
-        elif kind == "grad":
-            _, xy, text, font, anchor = item
-            _grad_text(img, xy, text, font, anchor, white, _lerp_color(white, LIGHT, 0.5))
-        elif kind == "name":
-            _, xy, text, font, anchor = item
-            _grad_text(img, xy, text, font, anchor, white, _lerp_color(white, LIGHT, 0.5))
-    out = io.BytesIO()
-    img.convert("RGB").save(out, format="PNG", compress_level=4)
-    return out.getvalue()
+    c.stats(284, 368, [
+        ("الترتيب", f"#{d['rank']} من {d['total']}" if d.get("rank") else "—"),
+        ("الاستمرارية", f"{d['streak']} يوم"),
+        ("إجمالي الخبرة", f"{d['xp_total']:,}"),
+        ("الرصيد", f"{d['coins']:,}"),
+    ])
+    return c.png()

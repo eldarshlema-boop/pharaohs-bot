@@ -30,6 +30,7 @@ from pharaohs.shop.config import (
 )
 from pharaohs.shop.helpers import process_card_image
 from pharaohs.utils.embeds import make_embed
+from pharaohs.utils.streak import strip_streak
 
 if TYPE_CHECKING:
     from pharaohs.bot import PharaohsBot
@@ -55,9 +56,13 @@ class Cosmetics(commands.Cog):
         member = guild.get_member(uid) if guild else None
         status = "العضو مش موجود في السيرفر"
         if member is not None:
-            if member.nick == nick:   # لو غيّره بنفسه مالمسوش
+            current = member.nick or ""
+            if strip_streak(current) == strip_streak(nick):   # لو غيّره بنفسه مالمسوش (رقم الستريك مش تغيير)
                 try:
-                    await member.edit(nick=original, reason="انتهت مدة اسم المتجر")
+                    suffix = current[len(strip_streak(current)):]   # الستريك يفضل على الاسم القديم
+                    base = strip_streak(original or member.global_name or member.name)
+                    restored = base[: 32 - len(suffix)] + suffix if suffix else original
+                    await member.edit(nick=restored, reason="انتهت مدة اسم المتجر")
                     status = "✅ اتشال ورجع الاسم القديم"
                 except discord.HTTPException:
                     log.warning("Could not restore nickname for %s in %s", uid, gid)

@@ -244,6 +244,19 @@ class AdminCommands(commands.Cog):
         text = await cog.diagnose(url.strip(), interaction.guild)
         await interaction.followup.send(f"```\n{text[:1800]}\n```", ephemeral=True)
 
+    @admin.command(name="streak_preview", description="شوف كروت روم الستريك دلوقتي (ليك بس ومن غير منشن)")
+    @app_commands.choices(kind=[
+        app_commands.Choice(name="يوم جديد", value="new"),
+        app_commands.Choice(name="تنبيه", value="reminder"),
+        app_commands.Choice(name="آخر تنبيه", value="final"),
+    ])
+    async def streak_preview(self, interaction: discord.Interaction, kind: app_commands.Choice[str]) -> None:
+        assert interaction.guild
+        await interaction.response.defer(ephemeral=True)
+        cog = self.bot.get_cog("StreakRoom")
+        text, file = await cog.preview(interaction.guild, interaction.user, kind.value)  # type: ignore[union-attr]
+        await interaction.followup.send(text, file=file, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
     @admin.command(name="chain_set", description="حدد روم جملة ورا جملة (كل جملة تبدأ بآخر حرف في اللي قبلها)")
     @app_commands.describe(channel="الروم اللي هيبقى روم جملة ورا جملة")
     async def chain_set(self, interaction: discord.Interaction, channel: discord.TextChannel) -> None:

@@ -158,6 +158,14 @@ class Database:
         for col, ddl in new_cols.items():
             if col not in existing:
                 await self.execute(f"ALTER TABLE members ADD COLUMN {col} {ddl}")
+        if "streak_day" not in existing:   # السلاسل القديمة تفضل زي ما هي
+            await self.execute("ALTER TABLE members ADD COLUMN streak_day TEXT")
+            await self.execute("UPDATE members SET streak_day=last_active")
+        await self.execute(   # أول تشغيل: عشان إحصائيات «امبارح» متبقاش فاضية
+            "INSERT OR IGNORE INTO streak_log (guild_id, user_id, day) "
+            "SELECT guild_id, user_id, streak_day FROM members WHERE streak>0 AND streak_day IS NOT NULL "
+            "AND NOT EXISTS (SELECT 1 FROM streak_log)"
+        )
         await self._migrate_week_scheme()
         await self._migrate_global_wallet()
         existing = {r["name"] for r in await self.fetchall("PRAGMA table_info(shop_items)")}

@@ -2,7 +2,7 @@
 
 البوت بيشتغل على أكتر من سيرفر في نفس الوقت (الداتا كلها مفصولة بـ guild_id). الأمر ده بيظبّط الحاجات اللي
 كانت متحددة بمتغيرات البيئة لسيرفر واحد بس:
-  /setup channel  : روم الإعلانات / رومات المساعدة / رومات الإبداعات / روم أخبار البورصة
+  /setup channel  : روم الإعلانات / رومات المساعدة / رومات الإبداعات / روم أخبار البورصة / روم الستريك
   /setup clear    : مسح روم (أو كل رومات النوع ده)
   /setup roles    : رولات الولاد والبنات (لصراحة وتحدي)
   /setup show     : كل إعدادات السيرفر دلوقتي + تنبيهات لو فيه نقص
@@ -34,7 +34,7 @@ WELCOME_GIF = "media/purple_2.gif"   # الـ GIF الجديد (نفسه واح�
 INVITE_PERMISSIONS = discord.Permissions(
     view_channel=True, send_messages=True, send_messages_in_threads=True, embed_links=True, attach_files=True,
     read_message_history=True, add_reactions=True, use_external_emojis=True, use_external_stickers=True,
-    manage_messages=True, manage_roles=True, manage_nicknames=True, manage_guild=True, create_instant_invite=True,
+    manage_messages=True, mention_everyone=True, manage_roles=True, manage_nicknames=True, manage_guild=True, create_instant_invite=True,
 )
 
 
@@ -46,7 +46,7 @@ def bot_invite_url(app_id: int) -> str:
 KIND_CHOICES = [app_commands.Choice(name=label, value=kind) for kind, (label, _multi) in gs.KINDS.items()]
 
 
-_KIND_EMOJI = {"announce": "📢", "help": "🆘", "showcase": "🎨"}
+_KIND_EMOJI = {"announce": "📢", "help": "🆘", "showcase": "🎨", "streak": "🔥"}
 
 
 async def _deny_interaction(interaction: discord.Interaction) -> None:

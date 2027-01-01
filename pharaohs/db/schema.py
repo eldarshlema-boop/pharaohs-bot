@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS members (
     streak             INTEGER NOT NULL DEFAULT 0,
     best_streak        INTEGER NOT NULL DEFAULT 0,
     last_active        TEXT,
+    streak_day         TEXT,
     coins              INTEGER NOT NULL DEFAULT 0,
     rep                INTEGER NOT NULL DEFAULT 0,
     last_daily         TEXT,
@@ -88,6 +89,29 @@ CREATE TABLE IF NOT EXISTS afk_account (
     mentions    INTEGER NOT NULL DEFAULT 0,
     block_pings INTEGER NOT NULL DEFAULT 1,
     tag_nick    INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS streak_nicks (
+    guild_id INTEGER NOT NULL,
+    user_id  INTEGER NOT NULL,
+    PRIMARY KEY (guild_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS streak_log (
+    guild_id INTEGER NOT NULL,
+    user_id  INTEGER NOT NULL,
+    day      TEXT    NOT NULL,
+    froze    INTEGER NOT NULL DEFAULT 0,
+    is_new   INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (guild_id, user_id, day)
+);
+
+CREATE TABLE IF NOT EXISTS streak_breaks (
+    guild_id INTEGER NOT NULL,
+    user_id  INTEGER NOT NULL,
+    day      TEXT    NOT NULL,
+    lost     INTEGER NOT NULL,
+    PRIMARY KEY (guild_id, user_id, day)
 );
 
 CREATE TABLE IF NOT EXISTS afk_nicks (

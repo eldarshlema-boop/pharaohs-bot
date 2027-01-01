@@ -18,6 +18,7 @@ from pathlib import Path
 from pharaohs.assets import LOGO_MASK_B64
 from pharaohs.config.core import ROOT_DIR
 from pharaohs.logsetup import log
+from pharaohs.utils.streak import strip_streak
 from pharaohs.pil_compat import (
     Image,
     ImageChops,
@@ -352,7 +353,7 @@ def clean_name(name: str) -> str:
     """بيجهّز الاسم للرسم: يحوّل الحروف المزخرفة (𝓐 / Ａ ...) لحروف عادية والشرط الزخرفية لـ - = | ويشيل الإيموجي والرموز اللي الخط مش بيرسمها.
 
     علامات الكيبورد (= | ~ + < > $ ^ ` ...) والرموز اللاتينية (© ® ° × ...) بتفضل زي ما هي لأن الخطوط بترسمها."""
-    name = unicodedata.normalize("NFKC", name or "").translate(_ARABIC_FOLD).translate(_DASH_FOLD)
+    name = unicodedata.normalize("NFKC", strip_streak(name or "")).translate(_ARABIC_FOLD).translate(_DASH_FOLD)
 
     def drawable(ch: str) -> bool:
         o = ord(ch)

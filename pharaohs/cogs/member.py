@@ -39,6 +39,7 @@ from pharaohs.logsetup import log
 from pharaohs.pil_compat import CARD_AVAILABLE
 from pharaohs.shop.config import FREEZE_MAX, FREEZE_PRICE
 from pharaohs.shop.helpers import get_active_shield, get_card_image, get_perk, set_perk
+from pharaohs.utils import guild_settings as gs
 from pharaohs.utils.economy import money
 from pharaohs.utils.embeds import compact_number, format_minutes, make_embed
 from pharaohs.utils.helpers import (
@@ -110,8 +111,10 @@ class StreakView(discord.ui.View):
 
     @discord.ui.button(label="كيف يعمل؟", emoji="📖", style=discord.ButtonStyle.secondary)
     async def how(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        room = gs.channel(interaction.guild, "streak") if interaction.guild else None
+        rule = f"ابعت رسالة في {room.mention} كل يوم عشان سلسلتك تزيد." if room else "أي نشاط في اليوم بيزوّد سلسلتك يوم."
         await interaction.response.send_message(
-            "🔥 **الستريك** = أيام نشاط ورا بعض في السيرفر. أي نشاط في اليوم بيزوّد سلسلتك يوم.\n"
+            f"🔥 **الستريك** = أيام ورا بعض. {rule}\n"
             f"• كل يوم متتالي بيزوّد بونص الهدية اليومية (+{DAILY_STREAK_BONUS} لكل يوم) ومكافأة XP، لحد **{MAX_STREAK_BONUS_DAYS}** يوم.\n"
             "• لو فوّتّ يوم واحد ومعاك 🧊 **جليد**، بيتصرف جليد واحد وسلسلتك مبتتكسرش.\n"
             "• لو فوّتّ أكتر من كده وملقاش جليد، السلسلة بترجع من 1.\n"
@@ -546,7 +549,7 @@ class MemberCommands(commands.Cog):
         """كارت الستريك (صورة) + أزرار لصاحبه، ولو الرسم فشل بيرجع Embed. kwargs جاهزة لـ send()."""
         row = await self.db.get_member(guild.id, member.id)
         today, yday, d2 = day_key(), day_key(1), day_key(2)
-        la, raw = row["last_active"], row["streak"]
+        la, raw = row["streak_day"], row["streak"]
         fz = await get_perk(self.db, guild.id, member.id, "freeze")
         freeze = fz[1] if fz else 0
         if la == today:
@@ -577,6 +580,7 @@ class MemberCommands(commands.Cog):
                     "bg_image": bg_image, "bg_opacity": bg_opacity, "name": member.display_name,
                     "theme": row["active_theme"] or "default", "frame": row["active_frame"],
                     "streak": alive, "best": best, "state": state, "week": week,
+                    "has_room": gs.channel(guild, "streak") is not None,
                     "freeze": freeze, "freeze_max": FREEZE_MAX,
                     "bonus_coins": eff * DAILY_STREAK_BONUS, "bonus_xp": eff * 10,
                     "next_label": nxt[1] if nxt else None, "next_remaining": (nxt[0] - alive) if nxt else 0, "next_ratio": ratio,

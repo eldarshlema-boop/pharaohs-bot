@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 import discord
 from discord.ext import commands, tasks
 
+from pharaohs.utils import guild_settings as gs
 from pharaohs.utils import live_settings
 from pharaohs.cards.base import render_limited
 from pharaohs.cards.levelup import render_levelup_card
@@ -90,6 +91,7 @@ class Journey(commands.Cog):
         self.bot = bot
         self.db = bot.db
         self._cooldowns: dict[tuple[str, int], float] = {}
+        self._streak_lock = asyncio.Lock()
         self.voice_loop.start()
         self.monthly_loop.start()
         if XP_DECAY_ENABLED:
@@ -169,6 +171,48 @@ class Journey(commands.Cog):
         except discord.HTTPException as e:
             log.warning("Failed to update roles: %s", e)
 
+    # ───── الستريك ─────
+    async def touch_streak(self, member: discord.Member) -> tuple[bool, int, int]:
+        """بيسجّل يوم الستريك (مرة واحدة في اليوم). بيرجع (اتسجل دلوقتي؟, السلسلة, مكافأة XP)."""
+        gid, uid = member.guild.id, member.id
+        async with self._streak_lock:   # رسالتين ورا بعض ميخصموش جليد مرتين
+            row = await self.db.get_member(gid, uid)
+            today, last = day_key(), row["streak_day"]
+            if last == today:
+                return False, row["streak"], 0
+            froze = False
+            broke = False
+            if last == day_key(1):
+                streak = row["streak"] + 1
+            elif last == day_key(2) and row["streak"] >= 2 and await self.db.execute(
+                "UPDATE member_perks SET charges=charges-1 WHERE guild_id=? AND user_id=? AND perk='freeze' AND charges>0",
+                (gid, uid),
+            ):
+                streak = row["streak"] + 1   # 🧊 جليد الاستمرارية أنقذ السلسلة
+                froze = True
+            else:
+                streak = 1
+                broke = row["streak"] > 0
+            if broke:
+                await self.db.execute(
+                    "INSERT OR IGNORE INTO streak_breaks (guild_id, user_id, day, lost) VALUES (?,?,?,?)",
+                    (gid, uid, today, row["streak"]),
+                )
+            await self.db.execute(
+                "INSERT OR IGNORE INTO streak_log (guild_id, user_id, day, froze, is_new) VALUES (?,?,?,?,?)",
+                (gid, uid, today, int(froze), int(row["best_streak"] == 0)),
+            )
+            await self.db.execute(
+                "UPDATE members SET streak=?, best_streak=?, streak_day=? WHERE guild_id=? AND user_id=?",
+                (streak, max(row["best_streak"], streak), today, gid, uid),
+            )
+        if froze:
+            await send_receipt(
+                member, "🧊 جليد الاستمرارية", f"فوّتّ امبارح، والجليد أنقذ سلسلتك. سلسلتك دلوقتي {streak} يوم",
+                member.guild, color=0x5DADE2,
+            )
+        return True, streak, min(streak, MAX_STREAK_BONUS_DAYS) * 10
+
     # ───── النقاط والمراحل ─────
     async def add_xp(
         self,
@@ -181,31 +225,14 @@ class Journey(commands.Cog):
         row = await self.db.get_member(gid, uid)
         old_xp = row["xp"]
 
-        bonus = 0
         today = day_key()
-        froze = False
-        if row["last_active"] != today:
-            if row["last_active"] == day_key(1):
-                streak = row["streak"] + 1
-            elif row["last_active"] == day_key(2) and row["streak"] >= 2 and await self.db.execute(
-                "UPDATE member_perks SET charges=charges-1 WHERE guild_id=? AND user_id=? AND perk='freeze' AND charges>0",
-                (gid, uid),
-            ):
-                streak = row["streak"] + 1   # 🧊 جليد الاستمرارية أنقذ السلسلة
-                froze = True
-            else:
-                streak = 1
-            best = max(row["best_streak"], streak)
-            bonus = min(streak, MAX_STREAK_BONUS_DAYS) * 10
+        if row["last_active"] != today:   # آخر نشاط (بيستخدمه نظام التراجع) منفصل عن يوم الستريك
             await self.db.execute(
-                "UPDATE members SET streak=?, best_streak=?, last_active=? WHERE guild_id=? AND user_id=?",
-                (streak, best, today, gid, uid),
+                "UPDATE members SET last_active=? WHERE guild_id=? AND user_id=?", (today, gid, uid)
             )
-            if froze:
-                await send_receipt(
-                    member, "🧊 جليد الاستمرارية", f"فوّتّ امبارح، والجليد أنقذ سلسلتك. سلسلتك دلوقتي {streak} يوم",
-                    member.guild, color=0x5DADE2,
-                )
+        bonus = 0
+        if gs.channel(member.guild, "streak") is None:   # لو فيه روم ستريك، التسجيل من الروم بس
+            bonus = (await self.touch_streak(member))[2]
 
         boosted = amount
         if weekly and amount > 0:   # المضاعف على XP الشات والمهام بس
