@@ -1464,16 +1464,25 @@ class Tickets(commands.Cog):
     ticket = app_commands.Group(name="ticket", description="نظام التذاكر", guild_only=True)
 
     @ticket.command(name="ai", description="شغّل أو اقفل مساعد التذاكر الذكي (للإدارة)")
-    @app_commands.describe(enabled="تشغيل؟", max_replies="أقصى ردود للمساعد في التذكرة قبل ما يحوّل لإداري")
-    async def ai_toggle_cmd(self, interaction: discord.Interaction, enabled: bool,
-                            max_replies: app_commands.Range[int, 1, 20] | None = None) -> None:
+    async def ai_toggle_cmd(self, interaction: discord.Interaction, enabled: bool) -> None:
         if (assistant := self.bot.get_cog("TicketAI")) is not None:
-            await assistant.cmd_toggle(interaction, enabled, max_replies)  # type: ignore[attr-defined]
+            await assistant.cmd_toggle(interaction, enabled)  # type: ignore[attr-defined]
 
-    @ticket.command(name="ai_info", description="معلومات السيرفر اللي المساعد بيرد منها (للإدارة)")
-    async def ai_info_cmd(self, interaction: discord.Interaction) -> None:
+    @ticket.command(name="ai_teach", description="علّم المساعد معلومة أو ارفع ملف (للفريق)")
+    @app_commands.describe(file="ملف txt أو md فيه القوانين والمعلومات (اختياري)")
+    async def ai_teach_cmd(self, interaction: discord.Interaction, file: discord.Attachment | None = None) -> None:
         if (assistant := self.bot.get_cog("TicketAI")) is not None:
-            await assistant.cmd_info(interaction)  # type: ignore[attr-defined]
+            await assistant.cmd_teach(interaction, file)  # type: ignore[attr-defined]
+
+    @ticket.command(name="ai_knowledge", description="اللي المساعد اتعلمه (للفريق)")
+    async def ai_knowledge_cmd(self, interaction: discord.Interaction, page: app_commands.Range[int, 1, 1000] = 1) -> None:
+        if (assistant := self.bot.get_cog("TicketAI")) is not None:
+            await assistant.cmd_knowledge(interaction, page)  # type: ignore[attr-defined]
+
+    @ticket.command(name="ai_forget", description="امسح معلومة من المساعد برقمها (للإدارة)")
+    async def ai_forget_cmd(self, interaction: discord.Interaction, number: int) -> None:
+        if (assistant := self.bot.get_cog("TicketAI")) is not None:
+            await assistant.cmd_forget(interaction, number)  # type: ignore[attr-defined]
 
     @ticket.command(name="ai_tools", description="اقترح رد / ملخص / رجّع المساعد (للفريق)")
     async def ai_tools_cmd(self, interaction: discord.Interaction) -> None:
@@ -1810,6 +1819,13 @@ class SetupView(_AdminView):
     async def _options(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         view = await OptionsView.create(self)
         await interaction.response.send_message("خيارات النظام:", view=view, ephemeral=True)
+
+    @discord.ui.button(label="المساعد الذكي", emoji="🤖", style=discord.ButtonStyle.primary, row=3)
+    async def _assistant(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        assistant: Any = self.cog.bot.get_cog("TicketAI")
+        if assistant is None:
+            return await interaction.response.send_message("المساعد مش متحمّل.", ephemeral=True)
+        await assistant.open_settings(interaction)
 
     @discord.ui.button(label="تقديم الإدارة", emoji="📝", style=discord.ButtonStyle.primary, row=2)
     async def _apply_setup(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
