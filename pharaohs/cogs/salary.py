@@ -10,6 +10,7 @@ import json
 import logging
 import math
 import os
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -36,6 +37,8 @@ METRICS = {
     "voice_hours": "ساعة فويس",
     "mod_actions": "أمر إدارة",
     "tickets": "تذكرة",
+    "partnerships": "شراكة",
+    "invites": "عضو مدعو",
 }
 
 QUESTIONS = """**اوصف نظام رتبة {role} بكلامك العادي في رسالة أو أكتر:**
@@ -54,7 +57,9 @@ Salary depends on work. Never invent a number or a rule the admin did not state.
 If anything is vague, contradictory or missing a number (a paid work type with no price, no currency),
 ask ONE clear question in Egyptian Arabic. If the admin says there is no minimum, bonus, penalty or cap,
 leave it empty; if they never mentioned them, ask once.
-Built-in metrics counted automatically: messages, voice_hours, mod_actions, tickets.
+Built-in metrics counted automatically: messages, voice_hours, mod_actions, tickets,
+partnerships (approved partnership proofs), invites (members this person invited who are still in the server).
+If pay is proportional (more work more pay, less work less pay), use "per": 1 and "amount": the price of one unit.
 Any other kind of work is "custom:<short Arabic name>" (an admin records it by hand).
 Reply with JSON only, either {"ask": "question"} or:
 {"rules": {"duties": "text", "currency": "probot" | "bot", "base": 0,
@@ -102,6 +107,11 @@ def clean_rules(raw: dict) -> dict:
     return rules
 
 
+def num(value: float) -> str:
+    """180,000,000 بدل 1.8e+08."""
+    return f"{value:,.2f}".rstrip("0").rstrip(".")
+
+
 def label(metric: str) -> str:
     return METRICS.get(metric, metric.removeprefix("custom:"))
 
@@ -110,13 +120,13 @@ def describe(rules: dict) -> str:
     lines = [f"**الشغل:** {rules['duties'] or '—'}",
              f"**العملة:** {'كريديت بروبوت' if rules['currency'] == 'probot' else 'عملات البوت'}"]
     if rules["base"]:
-        lines.append(f"**ثابت:** {rules['base']:g}")
-    lines += [f"• كل {r['per']:g} {label(r['metric'])} = {r['amount']:g}" for r in rules["rates"]]
-    lines += [f"**حد أدنى:** {m['value']:g} {label(m['metric'])}" for m in rules["minimum"]]
-    lines += [f"**مكافأة:** {b['amount']:g} عند {b['at_least']:g} {label(b['metric'])}" for b in rules["bonuses"]]
-    lines += [f"**خصم {p['name']}:** {p['amount']:g}" for p in rules["penalties"]]
+        lines.append(f"**ثابت:** {num(rules['base'])}")
+    lines += [f"• كل {num(r['per'])} {label(r['metric'])} = {num(r['amount'])}" for r in rules["rates"]]
+    lines += [f"**حد أدنى:** {num(m['value'])} {label(m['metric'])}" for m in rules["minimum"]]
+    lines += [f"**مكافأة:** {num(b['amount'])} عند {num(b['at_least'])} {label(b['metric'])}" for b in rules["bonuses"]]
+    lines += [f"**خصم {p['name']}:** {num(p['amount'])}" for p in rules["penalties"]]
     if rules["max_salary"] is not None:
-        lines.append(f"**أقصى راتب:** {rules['max_salary']:g}")
+        lines.append(f"**أقصى راتب:** {num(rules['max_salary'])}")
     return "\n".join(lines)
 
 
@@ -125,25 +135,44 @@ def calculate(rules: dict, work: dict[str, float]) -> tuple[int, str]:
     for m in rules["minimum"]:
         have = work.get(m["metric"], 0)
         if have < m["value"]:
-            return 0, f"موصلش للحد الأدنى: {label(m['metric'])} {have:g}/{m['value']:g}"
+            return 0, f"موصلش للحد الأدنى: {label(m['metric'])} {num(have)}/{num(m['value'])}"
     total, parts = rules["base"], []
     for r in rules["rates"]:
         have = work.get(r["metric"], 0)
         pay = math.floor(have / r["per"] + 1e-9) * r["amount"]
         total += pay
-        parts.append(f"{label(r['metric'])} {have:.1f}".removesuffix(".0") + f" ← {pay:g}")
+        parts.append(f"{label(r['metric'])} {have:.1f}".removesuffix(".0") + f" ← {num(pay)}")
     for b in rules["bonuses"]:
         if work.get(b["metric"], 0) >= b["at_least"]:
             total += b["amount"]
-            parts.append(f"مكافأة {b['amount']:g}")
+            parts.append(f"مكافأة {num(b['amount'])}")
     if rules["max_salary"] is not None:
         total = min(total, rules["max_salary"])
     for p in rules["penalties"]:
         count = work.get(f"penalty:{p['name']}", 0)
         if count:
             total -= count * p["amount"]
-            parts.append(f"خصم {p['name']} -{count * p['amount']:g}")
+            parts.append(f"خصم {p['name']} -{num(count * p['amount'])}")
     return max(0, int(total)), " | ".join(parts)
+
+
+INVITE_LINK = re.compile(r"(?:discord\.gg|discord(?:app)?\.com/invite)/\S+", re.I)
+
+
+class ProofView(discord.ui.View):
+    """زرارين قبول/رفض لإثبات الشراكة (دايمين: بيشتغلوا بعد إعادة التشغيل)."""
+
+    def __init__(self, cog: "Salary") -> None:
+        super().__init__(timeout=None)
+        self.cog = cog
+
+    @discord.ui.button(label="قبول", style=discord.ButtonStyle.success, custom_id="ph:salary:proof_ok")
+    async def ok(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
+        await self.cog.review_proof(interaction, True)
+
+    @discord.ui.button(label="رفض", style=discord.ButtonStyle.danger, custom_id="ph:salary:proof_no")
+    async def no(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
+        await self.cog.review_proof(interaction, False)
 
 
 class Confirm(discord.ui.View):
@@ -184,8 +213,11 @@ class Salary(commands.GroupCog, group_name="salary", group_description="روات
             CREATE TABLE IF NOT EXISTS settings (guild INTEGER PRIMARY KEY, channel INTEGER, last_run REAL);
             CREATE TABLE IF NOT EXISTS work (guild INTEGER, user INTEGER, metric TEXT, qty REAL, ts REAL);
             CREATE INDEX IF NOT EXISTS work_idx ON work (guild, ts);
+            CREATE TABLE IF NOT EXISTS partner_room (guild INTEGER PRIMARY KEY, channel INTEGER);
+            CREATE TABLE IF NOT EXISTS proofs (thread INTEGER PRIMARY KEY, guild INTEGER, user INTEGER, status TEXT);
         """)
         await self.db.commit()
+        self.bot.add_view(ProofView(self))
         self.voice_tick.start()
         self.weekly.start()
 
@@ -230,6 +262,80 @@ class Salary(commands.GroupCog, group_name="salary", group_description="روات
             return
         self._last_msg[key] = now
         await self.add_work(message.author, "messages")
+
+    # ───── إثبات الشراكات ─────
+    @commands.Cog.listener("on_message")
+    async def _proof_listener(self, message: discord.Message) -> None:
+        thread, member = message.channel, message.author
+        if not isinstance(thread, discord.Thread) or not isinstance(member, discord.Member) or member.bot:
+            return
+        if thread.guild not in self._my_guilds():
+            return
+        row = await self._rows("SELECT channel FROM partner_room WHERE guild=?", thread.guild.id)
+        if not row or thread.parent_id != row[0][0]:
+            return
+        if not (message.attachments or INVITE_LINK.search(message.content)):
+            return
+        configured = await self._roles(thread.guild.id)
+        if not any(r.id in configured for r in member.roles):
+            return
+        # ثريد واحد = شراكة واحدة
+        cur = await self.db.execute("INSERT OR IGNORE INTO proofs VALUES (?,?,?,?)",
+                                    (thread.id, thread.guild.id, member.id, "pending"))
+        await self.db.commit()
+        if cur.rowcount != 1:
+            return
+        try:
+            await thread.send(f"📎 إثبات شراكة من {member.mention}، مستني مراجعة الإدارة.", view=ProofView(self),
+                              allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException:
+            await self._write("DELETE FROM proofs WHERE thread=?", thread.id)
+            log.warning("salary: couldn't post proof review in %s", thread.id, exc_info=True)
+
+    async def review_proof(self, interaction: discord.Interaction, approved: bool) -> None:
+        if not await self._is_manager(interaction):
+            return
+        row = await self._rows("SELECT user, status FROM proofs WHERE thread=?", interaction.channel_id)
+        if not row or row[0][1] != "pending":
+            await interaction.response.send_message("الإثبات ده اتراجع قبل كده.", ephemeral=True)
+            return
+        user_id = row[0][0]
+        if user_id == interaction.user.id:
+            await interaction.response.send_message("مينفعش تراجع إثباتك بنفسك.", ephemeral=True)
+            return
+        member = interaction.guild.get_member(user_id)  # type: ignore[union-attr]
+        if approved:
+            cur = await self.db.execute("UPDATE proofs SET status='ok' WHERE thread=? AND status='pending'",
+                                        (interaction.channel_id,))
+            await self.db.commit()
+            if cur.rowcount != 1:
+                return
+            if member is None or not await self.add_work(member, "partnerships"):
+                await self._write("UPDATE proofs SET status='pending' WHERE thread=?", interaction.channel_id)
+                await interaction.response.send_message("العضو مش موجود أو مبقاش معاه رتبة ليها نظام.", ephemeral=True)
+                return
+            text = f"✅ اتقبلت شراكة <@{user_id}> (راجعها {interaction.user.mention})"
+        else:
+            await self._write("DELETE FROM proofs WHERE thread=?", interaction.channel_id)   # يقدر يبعت إثبات تاني
+            text = f"❌ اترفض إثبات <@{user_id}>، ابعت إثبات أوضح في نفس الثريد."
+        await interaction.response.edit_message(content=text, view=None, allowed_mentions=discord.AllowedMentions.none())
+
+    async def _invited(self, guild: discord.Guild, user_id: int, since: float, until: float) -> int:
+        """المدعوين في الفترة دي ولسه في السيرفر (من جدول member_invites)."""
+        try:
+            rows = await self.bot.db.fetchall(  # type: ignore[attr-defined]
+                "SELECT user_id, joined_at FROM member_invites WHERE guild_id=? AND inviter_id=?", (guild.id, user_id))
+        except Exception:
+            log.warning("salary: couldn't read member_invites", exc_info=True)
+            return 0
+        count = 0
+        for r in rows:
+            joined = r["joined_at"] / 1000 if r["joined_at"] > 1e11 else r["joined_at"]
+            invited = guild.get_member(int(r["user_id"]))
+            if since < joined <= until and invited is not None and not invited.bot \
+                    and (discord.utils.utcnow() - invited.created_at).days >= 3:   # ضد الحسابات الوهمية
+                count += 1
+        return count
 
     @commands.Cog.listener()
     async def on_audit_log_entry_create(self, entry: discord.AuditLogEntry) -> None:
@@ -368,6 +474,14 @@ class Salary(commands.GroupCog, group_name="salary", group_description="روات
                           interaction.guild_id, channel.id, time.time())
         await interaction.response.send_message(f"الكشف هينزل في {channel.mention} كل جمعة.", ephemeral=True)
 
+    @app_commands.command(name="proofs", description="الروم اللي بيتبعت فيها إثبات الشراكات (في ثريد)")
+    async def proofs(self, interaction: discord.Interaction,
+                     channel: discord.TextChannel | discord.ForumChannel) -> None:
+        if not await self._is_manager(interaction):
+            return
+        await self._write("INSERT OR REPLACE INTO partner_room VALUES (?,?)", interaction.guild_id, channel.id)
+        await interaction.response.send_message(f"إثباتات الشراكة هتتراجع في ثريدات {channel.mention}.", ephemeral=True)
+
     @app_commands.command(name="add", description="سجّل شغل يدوي أو خصم لإداري")
     @app_commands.describe(kind="tickets أو اسم الشغل أو الخصم زي ما هو في النظام", qty="العدد")
     async def add(self, interaction: discord.Interaction, member: discord.Member, kind: str,
@@ -398,7 +512,9 @@ class Salary(commands.GroupCog, group_name="salary", group_description="روات
             return None
         rows = await self._rows("SELECT metric, SUM(qty) FROM work WHERE guild=? AND user=? AND ts>? AND ts<=? "
                                 "GROUP BY metric", member.guild.id, member.id, since, until)
-        total, details = calculate(roles[role.id], {m: round(q, 4) for m, q in rows})
+        work = {m: round(q, 4) for m, q in rows}
+        work["invites"] = work.get("invites", 0) + await self._invited(member.guild, member.id, since, until)
+        total, details = calculate(roles[role.id], work)
         return role, roles[role.id], total, details
 
     @app_commands.command(name="me", description="شوف راتبك لحد دلوقتي")
