@@ -130,6 +130,37 @@ def render(text: str, **kw: Any) -> str:
     return text
 
 
+def _words(text: str) -> set[str]:
+    """تبسيط الكلام العربي عشان "الدعم الفني" و"دعم فنى" و"شراكه/شراكات" يتطابقوا."""
+    text = re.sub(r"[\u064B-\u0652\u0640]", "", text.lower())
+    text = text.translate(str.maketrans("أإآىة", "اااي" + "ه"))
+    out = set()
+    for w in re.findall(r"\w+", text):
+        w = re.sub(r"^(?:وال|بال|لل|ال)(?=\w{2})", "", w)
+        out.add(re.sub(r"(?<=\w{3})(?:ات|ه)$", "", w))
+    return out
+
+
+_ASK = _words("افتح تفتح افتحلي عايز عاوز عايزه عاوزه محتاج محتاجه حول حولني تكت تذكره تيكت")
+_NO = _words("مش مليش ماليش بلاش")
+_GENERIC = _words("تذكره تكت تيكت")
+
+
+def wanted_type(texts: list[str], labels: list[str]) -> str | None:
+    """texts: رسايل صاحب التذكرة من الأحدث للأقدم. بيرجع اسم النوع اللي طلبه أو None."""
+    if not texts:
+        return None
+    latest = _words(texts[0])
+    if not latest & _ASK or latest & _NO:
+        return None
+    for text in texts[:3]:   # "افتح انت" = النوع اللي اتقال قبلها
+        words = _words(text)
+        hits = [l for l in labels if (need := _words(l) - _GENERIC) and need <= words]
+        if hits:
+            return max(hits, key=lambda l: len(_words(l)))
+    return None
+
+
 # ═════════════════════════════ الواجهات الدايمة ═════════════════════════════
 MOVE_TAG = re.compile(r"\[OPEN_(?:TICKET\s*:\s*([^\]\n]+)|(PARTNERSHIP))\]")
 
@@ -612,10 +643,16 @@ class Tickets(commands.Cog):
             return
         embed = message.embeds[0] if message.embeds else None
         found = MOVE_TAG.search(embed.description or "") if embed else None
-        if embed is None or found is None:
+        if embed is None:
             return
-        wanted = (found.group(1) or "شراك").replace("*", "").strip()
-        embed.description = MOVE_TAG.sub("", embed.description).replace("****", "").strip() or "تمام."
+        if found is not None:
+            wanted = (found.group(1) or "شراك").replace("*", "").strip()
+            embed.description = MOVE_TAG.sub("", embed.description).replace("****", "").strip() or "تمام."
+        else:   # المساعد محطش العلامة: نفهم الطلب من كلام العضو نفسه
+            wanted = await self._asked_type(guild, ch, message)
+            if wanted is None:
+                return
+            embed.description = f"تمام، هفتحلك تذكرة **{wanted}** حالًا."
         try:
             await message.edit(embed=embed)
         except discord.HTTPException:
@@ -627,6 +664,22 @@ class Tickets(commands.Cog):
             await self._move_ticket(guild, ch, wanted)
         finally:
             self._moving.discard(ch.id)
+
+    async def _asked_type(self, guild: discord.Guild, ch: discord.TextChannel, reply: discord.Message) -> str | None:
+        ticket = await self.store.by_channel(ch.id)
+        if not ticket or ticket["status"] != "open":
+            return None
+        try:
+            history = [m async for m in ch.history(limit=12, before=reply)]
+        except discord.HTTPException:
+            return None
+        if not history or history[0].author.id != ticket["user_id"]:
+            return None   # مش رد على صاحب التذكرة
+        texts = [m.content for m in history if m.author.id == ticket["user_id"]]
+        types = await self.store.types(guild.id)
+        wanted = wanted_type(texts, [t["label"].strip() for t in types])
+        current = next((t["label"].strip() for t in types if t["id"] == ticket.get("type_id")), None)
+        return None if wanted == current else wanted
 
     async def _move_ticket(self, guild: discord.Guild, old: discord.TextChannel, wanted: str) -> None:
         ticket = await self.store.by_channel(old.id)
