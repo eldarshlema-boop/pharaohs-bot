@@ -372,6 +372,10 @@ class LiveReply:
                 pass
 
 
+# تفكير أكتر لنداء معيّن (زي ردود التذاكر) من غير ما يبطّأ الشات العادي
+EFFORT_OVERRIDE: contextvars.ContextVar[str | None] = contextvars.ContextVar("ai_effort", default=None)
+
+
 class AIChat(commands.Cog):
     """الذكاء الاصطناعي: /ai، أو منشن للبوت، أو ريبلاي على رد من ردوده، أو أي رسالة في روم دردشة الـ AI."""
 
@@ -646,8 +650,9 @@ class AIChat(commands.Cog):
         """نداء مباشر بعميل واحد: Responses API لـ OpenAI، أو Chat Completions لأي مزوّد متوافق (زي Gemini المجاني).
         لو الموديل رفض مستوى الـ reasoning بينزل للأبطأ منه تلقائي (none ← minimal ← low ← من غيره)."""
         mdl = model or OPENAI_MODEL
+        boost = None if OPENAI_REASONING else EFFORT_OVERRIDE.get()   # إعداد .env ليه الأولوية
         while True:
-            eff = self._effort(mdl)
+            eff = boost or self._effort(mdl)
             try:
                 if AI_API_MODE == "chat":
                     msgs = [{"role": "system", "content": instructions}, *messages]
@@ -665,6 +670,9 @@ class AIChat(commands.Cog):
             except self._openai.BadRequestError as e:
                 if not eff or "reason" not in str(e).lower():
                     raise
+                if boost:   # الموديل مش قابل المستوى ده: نرجع للعادي
+                    boost = None
+                    continue
                 self._effort_rejected(mdl)
 
     async def _stream_call(

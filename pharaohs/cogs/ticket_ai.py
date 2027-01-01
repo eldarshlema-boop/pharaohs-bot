@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 import discord
 from discord.ext import commands
 
+from pharaohs.cogs.ai_chat import EFFORT_OVERRIDE
 from pharaohs.cogs.tickets import parse_bring, parse_shortcut
 from pharaohs.logsetup import log
 from pharaohs.utils.embeds import make_embed, ok_embed, warn_embed
@@ -23,9 +24,9 @@ from pharaohs.utils.staff_apply import INTERVIEW_TYPE
 if TYPE_CHECKING:
     from pharaohs.bot import PharaohsBot
 
-QUIET_SECONDS = 4        # بنستنى العضو يخلّص كتابة قبل ما نرد (لو بعت كذا رسالة ورا بعض)
+QUIET_SECONDS = 3        # بنستنى العضو يخلّص كتابة قبل ما نرد (لو بعت كذا رسالة ورا بعض)
 AI_TIMEOUT = 30
-MAX_TOKENS = 1500
+MAX_TOKENS = 2500        # شامل تفكير الموديل
 KNOWLEDGE_BUDGET = 24000 # أقصى حروف معلومات بتتبعت مع السؤال (لو أكتر بنختار الأقرب للكلام)
 MAX_FILE_BYTES = 200 * 1024
 ASK_AGAIN = 600          # أقل فاصل (ثواني) بين سؤالين للفريق من نفس التذكرة لو الأول متجاوبش
@@ -38,7 +39,14 @@ _RULES = (
 
 REPLY_PROMPT = (
     "إنت مساعد الدعم جوه تذكرة في سيرفر ديسكورد. رد على آخر كلام العضو بالعامية المصرية (أو بلغته لو مش عربي)، باختصار وأدب.\n"
+    "افهم الأول وبعدين رد: اقرا كل المحادثة، واجمع رسايل العضو الأخيرة ورا بعض على إنها كلام واحد، وافهم العامية "
+    "والأخطاء الإملائية من السياق. اكتب في understood سطر واحد عن اللي العضو عايزه فعلًا، وخلي ردك عليه هو بالظبط.\n"
+    "لو كلامه سلام بس، رد السلام واسأله محتاج إيه. ولو مش واضح هو عايز إيه، اسأله سؤال واحد محدد، "
+    "وساعتها handoff = false و unknown فاضي. متكررش رد قلته قبل كده.\n"
+    "لو بيسأل ليه محدش من الإدارة استلم أو رد، يبقى هو عايز إداري.\n"
     "أي معلومة عن السيرفر تعتمد فيها على «معلومات السيرفر» بس، ولو فيه تعارض الأحدث (اللي تحت) هو الصح.\n"
+    "حاول تحل المشكلة بنفسك الأول: اربط المعلومات ببعض، ولو ناقصك تفصيلة من العضو اسأله عنها. "
+    "منشن الإدارة آخر حل.\n"
     "لو السؤال محتاج معلومة مش موجودة: متخمنش، وقول للعضو إنك هتسأل الفريق، واكتب في unknown السؤال بصيغة عامة "
     "(من غير أسماء أو بيانات خاصة)، وسيب handoff = false.\n"
     "ممنوع توعد بحاجة أو تقول إنك نفذت إجراء: إنت مبتقدرش تدي رتب أو فلوس ولا تفك عقوبة، إنت بتتكلم بس.\n"
@@ -46,7 +54,7 @@ REPLY_PROMPT = (
     "أو محتاج إجراء، أو معتمد على صورة أو ملف. وقتها قوله في reply إنك هتنادي إداري.\n"
     + _RULES +
     "\nرد بـ JSON بس من غير أي كلام تاني، بالشكل ده:\n"
-    '{"reply": "ردك على العضو", "priority": "low|normal|high|urgent", "handoff": false, "unknown": "", '
+    '{"understood": "العضو عايز إيه", "reply": "ردك على العضو", "priority": "low|normal|high|urgent", "handoff": false, "unknown": "", '
     '"summary": "سطرين للإداري عن المشكلة", "suggested_type": "نوع التذكرة الأنسب من القايمة، أو فاضي"}'
 )
 
@@ -59,6 +67,21 @@ SUGGEST_PROMPT = (
     "اكتب رد مقترح يبعته الإداري لصاحب التذكرة، بالعامية المصرية وبأدب. اعتمد على «معلومات السيرفر» والمحادثة بس، "
     "ولو فيه معلومة ناقصة خلي الرد يسأل العضو عنها. متوعدش بحاجة مش مؤكدة. اكتب نص الرد بس. " + _RULES
 )
+
+
+def bold(text: str) -> str:
+    """بيخلي كل سطر بولد (ديسكورد مبيمدّش البولد على الأسطر الفاضية)."""
+    out = []
+    for line in text.replace("**", "").splitlines():
+        m = re.match(r"(\s*(?:[-*•]\s+|\d+[.)]\s+|#+\s+|>\s+)?)(.*)", line)
+        prefix, body = m.group(1), m.group(2).strip()
+        out.append(f"{prefix}**{body}**" if body else "")
+    return "\n".join(out).strip()
+
+
+def bubble(text: str) -> discord.Embed:
+    """رسالة المساعد: من غير عنوان ولا فوتر ولا زراير."""
+    return discord.Embed(description=bold(text)[:4096], color=0x8E44AD)
 
 
 def parse_reply(raw: str | None) -> dict[str, Any] | None:
@@ -209,6 +232,7 @@ class TicketAI(commands.Cog):
         self._seq: dict[int, int] = {}                     # channel_id → رقم آخر رسالة (عشان التجميع)
         self._locks: dict[int, asyncio.Lock] = {}
         self._tasks: set[asyncio.Task] = set()
+        self._picked: dict[int, float] = {}                # إداري → آخر مرة اتمنشن (عشان الدور يلف)
 
     async def cog_load(self) -> None:
         await self.db.execute(
@@ -367,6 +391,7 @@ class TicketAI(commands.Cog):
         if not self.available():
             return None
         ai: Any = self.bot.get_cog("AIChat")
+        EFFORT_OVERRIDE.set("low")   # بيأثر على المهمة دي بس
         try:
             return await asyncio.wait_for(
                 ai._complete(instructions, [{"role": "user", "content": content}], MAX_TOKENS), AI_TIMEOUT)
@@ -418,10 +443,8 @@ class TicketAI(commands.Cog):
         if has_answers:   # فيه فورم: نرد على طول من غير ما نستنى رسالة
             self._spawn(self._process(channel))
             return
-        embed = make_embed("🤖 أهلًا، أنا المساعد الذكي",
-                           "اكتب مشكلتك أو سؤالك وأنا هرد عليك على طول.\nولو محتاج إنسان دوس الزرار.", timestamp=False)
         try:
-            await channel.send(embed=embed, view=AskHumanView(self))
+            await channel.send(embed=bubble("أهلًا بيك، قولّي مشكلتك أو سؤالك وأنا معاك."))
         except discord.HTTPException as e:
             log.warning("ticket ai welcome failed in %s: %s", channel.id, e)
 
@@ -465,40 +488,56 @@ class TicketAI(commands.Cog):
             if not now or now["mode"] not in ACTIVE_MODES or not ticket or ticket["status"] != "open":
                 return   # إداري رد أو التذكرة اتقفلت وإحنا بنفكر
             if data is None:
-                return await self._handoff(channel, ticket, reason="المساعد مش متاح دلوقتي")
+                return await self._handoff(channel, ticket)
 
             priority = data.get("priority") if data.get("priority") in PRIORITIES else "normal"
             reply = str(data.get("reply") or "").strip()
             handoff = data.get("handoff") is True or not reply
             await self.db.execute(
                 "UPDATE ticket_ai_state SET priority=? WHERE channel_id=?", (priority, channel.id))
-            if reply:
-                embed = make_embed("🤖 المساعد الذكي", reply, footer="رد تلقائي • ممكن يغلط، ولو محتاج إنسان دوس الزرار",
-                                   timestamp=False)
-                await channel.send(embed=embed, view=discord.utils.MISSING if handoff else AskHumanView(self),
-                                   allowed_mentions=discord.AllowedMentions.none())
-            if handoff:
-                await self._handoff(channel, ticket, summary=str(data.get("summary") or ""),
-                                    suggested=str(data.get("suggested_type") or ""))
+            if handoff:   # رسالة واحدة: الرد + منشن إداري واحد
+                await self._handoff(channel, ticket, reply=reply)
+            else:
+                await channel.send(embed=bubble(reply), allowed_mentions=discord.AllowedMentions.none())
             question = str(data.get("unknown") or "").strip()
             # مع التحويل بنبعت السؤال بس لو فيه روم أسئلة (عشان يتعلمه) من غير منشن تاني جوه التذكرة
             if question and (not handoff or (await self.config(gid))["ask_channel_id"]):
                 await self._ask_team(channel, ticket, question)
+
+    async def _pick_admin(self, guild: discord.Guild, ticket: dict[str, Any]) -> discord.Member | None:
+        """إداري واحد: المستلم لو موجود، وإلا أقل واحد ماسك تذاكر مفتوحة (والدور بيلف عند التساوي)."""
+        claimer = guild.get_member(ticket.get("claimed_by") or 0)
+        if claimer is not None:
+            return claimer
+        tickets = self._tickets()
+        cfg = await tickets.store.config(guild.id)
+        ttype = await tickets.store.get_type(ticket["type_id"]) if ticket.get("type_id") else None
+        roles = await tickets.staff_roles_for(guild, cfg, ttype)
+        extra = guild.get_role((await self.config(guild.id))["ask_role_id"] or 0)
+        team: dict[int, discord.Member] = {}
+        for group in (roles, [extra] if extra else []):   # رولات التذكرة الأول، ولو فاضية رول المساعد
+            team = {m.id: m for r in group for m in r.members if not m.bot and m.id != ticket["user_id"]}
+            if team:
+                break
+        if not team:
+            log.warning("ticket ai: no staff member to mention in guild %s", guild.id)
+            return None
+        rows = await self.db.fetchall(
+            "SELECT claimed_by, COUNT(*) AS n FROM tickets WHERE guild_id=? AND status='open' "
+            "AND claimed_by IS NOT NULL GROUP BY claimed_by", (guild.id,))
+        load = {r["claimed_by"]: r["n"] for r in rows}
+        uid = min(team, key=lambda i: (load.get(i, 0), self._picked.get(i, 0.0), i))
+        self._picked[uid] = time.monotonic()
+        return team[uid]
 
     async def _ask_team(self, channel: discord.TextChannel, ticket: dict[str, Any], question: str) -> None:
         now = time.monotonic()
         if now - self._asked.get(channel.id, float("-inf")) < ASK_AGAIN:
             return
         self._asked[channel.id] = now
-        guild, tickets = channel.guild, self._tickets()
+        guild = channel.guild
         mine = await self.config(guild.id)
-        role = guild.get_role(mine["ask_role_id"] or 0)
-        if role is not None:
-            roles = [role]
-        else:
-            cfg = await tickets.store.config(guild.id)
-            ttype = await tickets.store.get_type(ticket["type_id"]) if ticket.get("type_id") else None
-            roles = await tickets.staff_roles_for(guild, cfg, ttype)
+        admin = await self._pick_admin(guild, ticket)
         room = guild.get_channel(mine["ask_channel_id"] or 0)
 
         async def post(target: discord.TextChannel, in_room: bool) -> None:
@@ -506,10 +545,10 @@ class TicketAI(commands.Cog):
             if in_room:
                 fields.append(("التذكرة", channel.mention, True))
             await target.send(
-                content=" ".join(r.mention for r in roles) or None,
+                content=admin.mention if admin else None,
                 embed=warn_embed("⚠️ سؤال مش فاهمه", "معنديش إجابته. فهّموني وهفتكرها بعد كده.", fields=fields),
                 view=TeachRoomView(self) if in_room else AskTeamView(self),
-                allowed_mentions=discord.AllowedMentions(everyone=False, users=False, roles=roles))
+                allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[admin] if admin else False))
 
         if isinstance(room, discord.TextChannel):
             try:
@@ -556,29 +595,15 @@ class TicketAI(commands.Cog):
         if target.id in self._active and isinstance(target, discord.TextChannel):
             self._spawn(self._process(target, "(الفريق ضاف المعلومة الناقصة دلوقتي: رد على سؤال العضو بيها.)"))
 
-    async def _handoff(self, channel: discord.TextChannel, ticket: dict[str, Any], *, summary: str = "",
-                       suggested: str = "", reason: str = "") -> None:
+    async def _handoff(self, channel: discord.TextChannel, ticket: dict[str, Any], *, reply: str = "") -> None:
         if not await self._silence(channel.id):
             return
-        tickets = self._tickets()
-        guild = channel.guild
-        cfg = await tickets.store.config(guild.id)
-        ttype = await tickets.store.get_type(ticket["type_id"]) if ticket.get("type_id") else None
-        roles = await tickets.staff_roles_for(guild, cfg, ttype)
-        state = await self._state(channel.id)
-        labels = [t["label"] for t in await tickets.store.types(guild.id)]
-        fields = [("الأولوية", PRIORITIES[state["priority"] if state else "normal"], True),
-                  ("النوع", ticket["type_label"], True)]
-        if suggested in labels and suggested != ticket["type_label"]:
-            fields.append(("النوع الأنسب", suggested, True))
-        if summary.strip():
-            fields.append(("الملخص", summary.strip(), False))
-        if reason:
-            fields.append(("السبب", reason, False))
+        admin = await self._pick_admin(channel.guild, ticket)
         await channel.send(
-            content=" ".join(r.mention for r in roles) or None,
-            embed=warn_embed("⏳ التذكرة مستنية إداري", "حد من الفريق هيرد عليك في أقرب وقت.", fields=fields),
-            view=StaffView(self), allowed_mentions=discord.AllowedMentions(everyone=False, users=False, roles=roles))
+            content=admin.mention if admin else None,
+            embed=bubble(reply or "تمام، إداري هيرد عليك في أقرب وقت."),
+            allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[admin] if admin else False))
+        await channel.send(view=StaffView(self))   # زراير الإدارة لوحدها، بعيد عن الرد
 
     async def close_summary(self, channel: discord.TextChannel, ticket: dict[str, Any]) -> str:
         """بتتنده من Tickets.close_ticket: ملخص للوج (فاضي لو المساعد مقفول أو فشل)."""
@@ -607,10 +632,7 @@ class TicketAI(commands.Cog):
         if interaction.user.id != ticket["user_id"] and not await tickets.is_staff(interaction.user, ticket):
             return await interaction.response.send_message("الزرار ده لصاحب التذكرة.", ephemeral=True)
         await interaction.response.defer(ephemeral=True)
-        summary = ""
-        if ch.id in self._active:
-            summary = (await self._ask(SUMMARY_PROMPT, await self._conversation(ch, ticket["user_id"])) or "")[:1000]
-        await self._handoff(ch, ticket, summary=summary, reason="العضو طلب إداري")
+        await self._handoff(ch, ticket)
         await interaction.followup.send("✅ تمام، التذكرة مستنية إداري.", ephemeral=True)
 
     async def on_staff_tool(self, interaction: discord.Interaction, tool: str) -> None:

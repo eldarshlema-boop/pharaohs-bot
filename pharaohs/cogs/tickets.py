@@ -346,7 +346,13 @@ class Tickets(commands.Cog):
                 log.warning("tickets: extra panel refresh failed in %s", ch.id)
 
     async def panel_options(self, gid: int) -> list[discord.SelectOption]:
-        return (await self.panel_options_all(gid))[:MAX_TYPES]
+        hidden = self.separated_types(gid)
+        return [o for o in await self.panel_options_all(gid) if o.value not in hidden][:MAX_TYPES]
+
+    def separated_types(self, gid: int) -> set[str]:
+        """الأنواع اللي ليها لوحة لوحدها (والروم بتاعها لسه موجود)."""
+        return {str(i) for p in self.extra_panels(gid) if self.bot.get_channel(p["channel_id"]) is not None
+                for i in p["types"]}
 
     async def panel_options_all(self, gid: int) -> list[discord.SelectOption]:
         opts = []
@@ -416,7 +422,9 @@ class Tickets(commands.Cog):
         if not cfg["thumbnail"] and (f := await self.upload_file(guild.id, "thumb")) is not None:
             files.append(f)
         if cfg.get("auto_images", 1) and not has_banner:
-            types = await self.store.types(guild.id)
+            hidden = self.separated_types(guild.id)
+            types = [t for t in await self.store.types(guild.id)
+                     if str(t["id"]) not in hidden]
             try:
                 png = await render_limited(render_panel_banner, cfg["title"], guild.name, [t["label"] for t in types], cfg["color"])
                 files.append(discord.File(io.BytesIO(png), filename="ticket_panel.png"))
@@ -560,11 +568,19 @@ class Tickets(commands.Cog):
         self._channels[channel.id] = tid
         ticket = await self.store.by_id(tid)
         assert ticket is not None
-        mentions = " ".join([user.mention, *(r.mention for r in roles)])
-        card = await self.ticket_card_file(guild, user, ticket, cfg)
+        helper: Any = self.bot.get_cog("TicketAI")
+        quiet = (helper is not None and helper.enabled(guild.id) and helper.available()
+                 and type_id != INTERVIEW_TYPE)   # المساعد هو اللي هينادي إداري لما يحتاج
+        pinged = [] if quiet else roles
+        mentions = " ".join([user.mention, *(r.mention for r in pinged)])
+        await say(f"✅ اتفتحت تذكرتك: {channel.mention}")   # بنرد على العضو قبل ما نرسم الكارت
+        try:
+            card = await asyncio.wait_for(self.ticket_card_file(guild, user, ticket, cfg), 4)
+        except asyncio.TimeoutError:
+            card = None
         msg = await channel.send(content=mentions, embed=self.ticket_embed(guild, ticket, ttype, cfg, card is not None),
                                  view=ControlView(self, None, bool(cfg["claim"])), files=[card] if card else [],
-                                 allowed_mentions=discord.AllowedMentions(users=[user], roles=roles))
+                                 allowed_mentions=discord.AllowedMentions(users=[user], roles=pinged))
         try:
             await msg.pin()
         except discord.HTTPException:
@@ -574,7 +590,6 @@ class Tickets(commands.Cog):
                 await ticket_forms.post_answers(channel, tid, answers)
             except discord.HTTPException:
                 log.warning("tickets: couldn't post form answers in %s", channel.id, exc_info=True)
-        await say(f"✅ اتفتحت تذكرتك: {channel.mention}")
         assistant: Any = self.bot.get_cog("TicketAI")   # مساعد التذاكر (cogs/ticket_ai.py)
         if assistant is not None:
             await assistant.on_opened(channel, ticket, bool(answers))
@@ -1546,6 +1561,7 @@ class Tickets(commands.Cog):
             return await interaction.followup.send(f"❌ معرفتش أنشر: {e.text or e.status}", ephemeral=True)
         panel["message_id"] = msg.id
         self.save_extra_panels(guild.id, [*self.extra_panels(guild.id), panel])
+        await self.refresh_panel(guild)   # النوع يختفي من اللوحة الأساسية
         await interaction.followup.send(f"✅ اتنشرت اللوحة: {msg.jump_url}", ephemeral=True)
 
     @ticket.command(name="extra_remove", description="امسح اللوحات الإضافية اللي في روم (للإدارة)")
@@ -1564,6 +1580,7 @@ class Tickets(commands.Cog):
                 await (await channel.fetch_message(p["message_id"])).delete()
             except discord.HTTPException:
                 pass
+        await self.refresh_panel(interaction.guild)   # النوع يرجع للوحة الأساسية
         await interaction.followup.send(f"🗑️ اتمسحت {len(gone)} لوحة.", ephemeral=True)
 
     @ticket.command(name="close", description="اقفل التذكرة الحالية")
