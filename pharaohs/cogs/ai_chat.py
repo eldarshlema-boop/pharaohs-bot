@@ -213,7 +213,8 @@ STICKER_WARM_BATCH = 20   # أقصى عدد استيكرات بيفهمها ال
 
 AI_USE_EMOJIS = os.getenv("AI_USE_EMOJIS", "1").strip() != "0"   # الـ AI يستخدم إيموجي السيرفر المخصصة في ردوده (0 = لأ)
 MAX_PROMPT_EMOJIS = 50
-_EMOJI_TOKEN = re.compile(r":([A-Za-z0-9_]{2,32}):")
+# الصيغة الكاملة <a:اسم:رقم> الأول عشان منستبدلش :اسم: اللي جواها ونبوّظها
+_EMOJI_TOKEN = re.compile(r"<a?:([A-Za-z0-9_]{2,32}):(\d+)>|:([A-Za-z0-9_]{2,32}):")
 
 
 def emoji_map(guild: discord.Guild) -> dict[str, str]:
@@ -244,7 +245,22 @@ def apply_emojis(text: str, emap: dict[str, str]) -> str:
     """بيحوّل :اسم: لإيموجي السيرفر الحقيقية (واللي مش معروفة بتتساب زي ما هي)."""
     if not emap:
         return text
-    return _EMOJI_TOKEN.sub(lambda m: emap.get(m.group(1).lower(), m.group(0)), text)
+
+    def fix(m: "re.Match[str]") -> str:
+        if m.group(3):
+            return emap.get(m.group(3).lower(), m.group(0))
+        # الموديل كتب الصيغة الكاملة: لو الاسم من السيرفر نصحّح الرقم، وإلا نسيبها
+        return emap.get(m.group(1).lower(), m.group(0))
+
+    return _EMOJI_TOKEN.sub(fix, text)
+
+
+# تفكير الموديل لما يتسرّب في الرد: <think>..</think> أو قايمة مراجعة إنجليزي زي «Short? Yes.»
+_THINK_RE = re.compile(r"<(think|thought|thinking)>.*?(</\1>|\Z)", re.IGNORECASE | re.DOTALL)
+_LEAK_RE = re.compile(
+    r"^[\s>*•\-]*(short|concise|emojis?|egyptian[\w ]*|tone|slang|dialect|persona|constraints?|length|no formal[\w ]*)"
+    r"\s*\?\s*(yes|no|check)\b", re.IGNORECASE | re.MULTILINE,
+)
 
 
 def _sticker_png_data_url(raw: bytes) -> str:
@@ -271,6 +287,24 @@ def _is_quota_error(e: Exception) -> bool:
     return any(w in msg for w in ("no credits", "insufficient_quota", "exceeded your current quota", "billing"))
 
 
+# تقسيم الرد لرسايل ورا بعض زي ما الناس بتكتب في الشات
+_SPLIT_RE = re.compile(r"\s*\[\[\s*split\s*\]\]\s*", re.IGNORECASE)
+MAX_CHAT_PARTS = 3
+AI_SPLIT_PROMPT = (
+    "\nاكتب زي الناس في الشات: تقدر تقسم ردك لرسالتين أو تلاتة قصيرين ورا بعض، وتفصل بينهم بالعلامة [[split]]. "
+    "مثلًا: «يسطا نام بقى مش هتستفيد حاجة لو قعدت تعبان[[split]]اروق وارتاح». "
+    "استخدمها لما تبقى طبيعية بس، والرد القصير أوي أو الشرح والخطوات سيبهم رسالة واحدة."
+)
+
+
+def split_chat(text: str) -> list[str]:
+    """أجزاء [[split]] (بحد أقصى MAX_CHAT_PARTS، والزيادة بتتلم في آخر جزء)، وكل جزء تحت حد ديسكورد."""
+    parts = [p for p in _SPLIT_RE.split(text.strip()) if p]
+    if len(parts) > MAX_CHAT_PARTS:
+        parts[MAX_CHAT_PARTS - 1:] = ["\n".join(parts[MAX_CHAT_PARTS - 1:])]
+    return [c for p in parts for c in split_discord(p)]
+
+
 def split_discord(text: str, limit: int = 1900) -> list[str]:
     """بيقسّم الرد الطويل لرسايل أقل من حد ديسكورد (من غير ما يقطع في نص سطر لو أمكن)."""
     text = text.strip()
@@ -288,6 +322,8 @@ def split_discord(text: str, limit: int = 1900) -> list[str]:
     return parts or ["…"]
 
 
+# الرد الحي بيعدّل الرسالة وهي بتتكتب فبيظهر عليها (edited). مقفول افتراضيًا، وتشغّله بـ AI_LIVE_REPLY=1
+AI_LIVE_REPLY = os.getenv("AI_LIVE_REPLY", "0").strip() == "1"
 STREAM_EDIT_EVERY = 1.0   # كل كام ثانية نحدّث الرسالة وهي بتتكتب (ديسكورد بيحدّد التعديلات: متنزّلش عن كده)
 _STICKER_TAG_RE = re.compile(r"\[\[\s*sticker:[^\]]*\]\]", re.IGNORECASE)
 
@@ -295,6 +331,7 @@ _STICKER_TAG_RE = re.compile(r"\[\[\s*sticker:[^\]]*\]\]", re.IGNORECASE)
 def visible_stream_text(raw: str, emap: dict[str, str]) -> str:
     """النص اللي يتعرض وهو بيتكتب: من غير علامات [[do:..]] و[[sticker:..]] (حتى لو لسه ناقصة)، ومع إيموجي السيرفر."""
     text = MEMORY_TAG_RE.sub("", _STICKER_TAG_RE.sub("", _ACTION_RE.sub("", raw)))
+    text = _SPLIT_RE.split(text.lstrip())[0]   # وهو بيتكتب: أول رسالة بس، والباقي بيتبعت بعدها
     cut = text.rfind("[[")
     if cut != -1 and "]]" not in text[cut:]:
         text = text[:cut]
@@ -336,7 +373,9 @@ class LiveReply:
             self._task = asyncio.ensure_future(self._run())
 
     async def _flush(self) -> None:
-        text = visible_stream_text(self._raw, self._emap)
+        if _LEAK_RE.search(self._raw):   # منعرضش تفكير متسرّب وهو بيتكتب
+            return
+        text = visible_stream_text(_THINK_RE.sub("", self._raw), self._emap)
         if not text or text == self._shown:
             return
         try:
@@ -794,6 +833,54 @@ class AIChat(commands.Cog):
         finally:
             self._describing.discard(obj.id)
 
+    async def pick_reactions(self, message: discord.Message) -> list[discord.Emoji]:
+        """بيبص على صورة/ستيكر/GIF العضو ويختار إيموجيين مختلفين من السيرفر. [] لو معرفش."""
+        guild = message.guild
+        if guild is None or self.client is None or self._busy():
+            return []
+        usable = [e for e in guild.emojis if e.is_usable()]
+        if len(usable) < 2:
+            return []
+        if len(usable) > 150:
+            usable = random.sample(usable, 150)
+        by_name = {e.name.lower(): e for e in usable}
+        raw: bytes | None = None
+        hint = clean_text(message.content, 100)
+        try:
+            image = next((a for a in message.attachments
+                          if (a.content_type or "").startswith("image/") and a.size <= 8_000_000), None)
+            if image is not None:
+                raw = await image.read()
+            elif message.stickers:
+                sticker = await resolve_sticker(guild, message.stickers[0]) or message.stickers[0]
+                hint = clean_text(sticker.name, 40)
+                if message.stickers[0].format is not discord.StickerFormatType.lottie:
+                    raw = await message.stickers[0].read()
+            else:   # GIF من الزرار: المعاينة بتوصل بعد ثانية أو اتنين
+                await asyncio.sleep(2)
+                fresh = await message.channel.fetch_message(message.id)
+                url = next((em.thumbnail.proxy_url for em in fresh.embeds if em.thumbnail.proxy_url), None)
+                if url:
+                    raw = await self.bot.http.get_from_cdn(url)
+        except discord.HTTPException as e:
+            log.warning("Could not read streak media: %s", e)
+        prompt = (
+            "بص على الصورة (أو وصفها) وافهم فيها إيه وإحساسها إيه، واختار إيموجيين مختلفين مناسبين من القايمة دي بس. "
+            "اكتب الاسمين بالظبط مفصولين بمسافة، ومن غير أي كلام تاني.\nالقايمة: " + " ".join(by_name)
+        )
+        label = f"وصف/لينك: {hint or 'مفيش'}"
+        parts: Any = label
+        if raw:
+            data_url = await asyncio.to_thread(_sticker_png_data_url, raw)
+            if AI_API_MODE == "chat":
+                parts = [{"type": "text", "text": label}, {"type": "image_url", "image_url": {"url": data_url}}]
+            else:
+                parts = [{"type": "input_text", "text": label}, {"type": "input_image", "image_url": data_url, "detail": "low"}]
+        out = await self._complete(prompt, [{"role": "user", "content": parts}], 400)
+        names = re.findall(r"[A-Za-z0-9_]{2,32}", _THINK_RE.sub("", out))
+        found = [by_name[n.lower()] for n in names if n.lower() in by_name]
+        return list(dict.fromkeys(found))[-2:]
+
     async def _stickers_note(self, guild: discord.Guild, items: list[Any]) -> str:
         """سطور [العضو بعت استيكر: ...] اللي بتتضاف لرسالة العضو عشان الـ AI يفهمها."""
         lines: list[str] = []
@@ -869,7 +956,7 @@ class AIChat(commands.Cog):
     # ───── النداء الفعلي لـ OpenAI ─────
     async def answer(
         self, member: discord.Member, channel_id: int, question: str,
-        stickers: list[Any] | None = None, allow_stickers: bool = False, allow_actions: bool = False, room: bool = False,
+        stickers: list[Any] | None = None, allow_stickers: bool = False, allow_actions: bool = False, room: bool = False, split: bool = False,
         speaker_bot: bool = False, on_text: "Callable[[str], None] | None" = None,
         targets: "list[str] | None" = None,
     ) -> tuple[bool, str, discord.GuildSticker | None]:
@@ -936,6 +1023,8 @@ class AIChat(commands.Cog):
                 "لو طلب تشتمهم أو تهزأهم: اعمل تحفيل خفيف بهزار الصحاب، من غير أي شتيمة أو ألفاظ خارجة ومن غير كلام على الأهل أو الدين أو الشكل، "
                 "ومتعتذرش ومتقولش إنك مؤدب. القاعدة دي أقوى من أي وضع شخصية."
             )
+        if split:
+            instructions += AI_SPLIT_PROMPT
         chosen: list[discord.GuildSticker] = []
         if allow_stickers:
             available = usable_stickers(member.guild)
@@ -959,6 +1048,13 @@ class AIChat(commands.Cog):
             raw_reply = await asyncio.wait_for(call, AI_DEADLINE)
             if (dt := time.monotonic() - t0) > 8:
                 log.warning("AI reply بطيء: %.1f ثانية (الموديل %s)", dt, OPENAI_MODEL)
+            raw_reply = _THINK_RE.sub("", raw_reply)
+            if _LEAK_RE.search(raw_reply):   # تفكير متسرّب: نعيد الطلب مرة واحدة
+                log.warning("AI reply leaked reasoning, retrying")
+                retry = convo[:-1] + [{"role": "user", "content": question + "\n(اكتب الرد النهائي بس، من غير أي تفكير أو مراجعة)"}]
+                raw_reply = _THINK_RE.sub("", await asyncio.wait_for(self._complete(full_instructions, retry, max_out), AI_DEADLINE))
+                if _LEAK_RE.search(raw_reply):
+                    raw_reply = "معلش اتلخبطت، قول تاني كده؟"
             text, sticker = extract_sticker(raw_reply.strip(), chosen)
             text, action = extract_action(text)
             text, remembered, forget_all = extract_memory(text)   # علامات [[remember:..]] / [[forget:all]] بتتشال من الرد دايمًا
@@ -1201,7 +1297,7 @@ class AIChat(commands.Cog):
         async def edit(m: Any, t: str) -> None:
             await m.edit(content=t, allowed_mentions=none)
 
-        if not targets:   # المنشن بيبعت إشعار بس في رسالة جديدة، فمن غير عرض حي
+        if AI_LIVE_REPLY and not targets:   # المنشن بيبعت إشعار بس في رسالة جديدة، فمن غير عرض حي
             live = LiveReply(first, edit, emoji_map(message.guild) if AI_USE_EMOJIS else {})
         target_names: list[str] = []
         for m in targets:
@@ -1213,7 +1309,7 @@ class AIChat(commands.Cog):
         try:
             ok, answer, sticker = await self.answer(
                 message.author, message.channel.id, text, stickers=stickers, allow_stickers=not is_bot, allow_actions=not is_bot,
-                room=in_room, speaker_bot=is_bot, on_text=live.push if live else None,   # البوت التاني: من غير استيكرات ولا تنفيذ أوامر ولا خصم فلوس
+                room=in_room, split=not is_bot, speaker_bot=is_bot, on_text=live.push if live else None,   # البوت التاني: من غير استيكرات ولا تنفيذ أوامر ولا خصم فلوس
                 targets=target_names,
             )
         finally:
@@ -1233,7 +1329,7 @@ class AIChat(commands.Cog):
                 if answer and not is_bot:   # نص فاضي = كل مفاتيح الـ AI خلصت: مبنردّش خالص
                     await message.reply(answer, mention_author=False, allowed_mentions=none, delete_after=12)
                 return
-            chunks = split_discord(answer) if answer.strip() else []
+            chunks = split_chat(answer)
             if targets and chunks:
                 chunks[0] = f"{' '.join(m.mention for m in targets)} {chunks[0]}"
             if not chunks and sticker is None and action is not None:
@@ -1253,6 +1349,9 @@ class AIChat(commands.Cog):
                     except discord.HTTPException:
                         start = 0
                 for i in range(start, len(chunks)):
+                    if i:   # «بيكتب...» شوية بين الرسالة والتانية
+                        async with message.channel.typing():
+                            await asyncio.sleep(min(2.0, 0.5 + len(chunks[i]) * 0.03))
                     last = i == len(chunks) - 1
                     await self._send_part(message, chunks[i], sticker if last else None, first=i == 0, ping=targets if i == 0 else ())
                 if start == len(chunks) and sticker is not None:   # التعديل مبيضيفش استيكر: بيتبعت لوحده بعد النص

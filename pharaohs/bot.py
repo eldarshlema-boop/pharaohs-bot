@@ -105,6 +105,7 @@ from pharaohs.cogs.triggers import Triggers
 from pharaohs.cogs.shortcuts import Shortcuts
 from pharaohs.cogs.status import StatusRotator
 from pharaohs.cogs.streak_room import StreakRoom
+from pharaohs.cogs.owner_tools import OwnerTools
 from pharaohs.cogs.bot_ad import BotAd
 from pharaohs.cogs.bot_presence import BotPresence
 from pharaohs.cogs.top import TopCommand
@@ -415,6 +416,7 @@ class PharaohsBot(commands.Bot):
             log.warning('Card libraries missing (Pillow, arabic-reshaper, python-bidi): /profile will use an embed')
         await self.add_cog(Journey(self))
         await self.add_cog(StreakRoom(self))   # روم الستريك + الرقم جنب الاسم
+        await self.add_cog(OwnerTools(self))   # /owner: الستريك ورتب الإدارة
         await self.add_cog(MemberCommands(self))
         await self.add_cog(AdminCommands(self))
         await self.add_cog(ServerSetup(self))   # /setup: إعداد كل سيرفر لوحده (بوت متعدد السيرفرات)

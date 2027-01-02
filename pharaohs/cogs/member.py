@@ -14,7 +14,6 @@ from pharaohs.cards.base import clean_name, get_active_title, render_limited
 from pharaohs.cards.daily_level import render_level_card
 from pharaohs.cards.missions import render_missions_card
 from pharaohs.cards.profile import render_profile_card
-from pharaohs.cards.streak import render_streak_card
 from pharaohs.cards.server import render_server_card
 from pharaohs.cogs.invites import INVITE_XP
 from pharaohs.cogs.journey import SkipTasksView
@@ -40,6 +39,7 @@ from pharaohs.pil_compat import CARD_AVAILABLE
 from pharaohs.shop.config import FREEZE_MAX, FREEZE_PRICE
 from pharaohs.shop.helpers import get_active_shield, get_card_image, get_perk, set_perk
 from pharaohs.utils import guild_settings as gs
+from pharaohs.utils.streak_embed import GOLD, GREEN, GREY, RED, streak_embed
 from pharaohs.utils.economy import money
 from pharaohs.utils.embeds import compact_number, format_minutes, make_embed
 from pharaohs.utils.helpers import (
@@ -546,7 +546,7 @@ class MemberCommands(commands.Cog):
         await interaction.followup.send(**await self.build_streak(interaction.guild, member, interaction.user.id))
 
     async def build_streak(self, guild: discord.Guild, member: discord.Member, viewer_id: int | None = None) -> dict:
-        """كارت الستريك (صورة) + أزرار لصاحبه، ولو الرسم فشل بيرجع Embed. kwargs جاهزة لـ send()."""
+        """إيمبد الستريك + أزرار لصاحبه. kwargs جاهزة لـ send()."""
         row = await self.db.get_member(guild.id, member.id)
         today, yday, d2 = day_key(), day_key(1), day_key(2)
         la, raw = row["streak_day"], row["streak"]
@@ -562,45 +562,23 @@ class MemberCommands(commands.Cog):
             state, alive, start = "broken", 0, 0
         else:
             state, alive, start = "none", 0, 0
-        week = [(start <= (6 - i) < start + alive) or (state == "frozen" and (6 - i) == 1) for i in range(7)]   # الأقدم → النهارده
-        eff = min(alive, MAX_STREAK_BONUS_DAYS)
-        nxt = next(((n, lab) for n, lab in STREAK_GOALS if n > alive), None)
-        prev = max([n for n, _ in STREAK_GOALS if n <= alive], default=0)
-        ratio = ((alive - prev) / (nxt[0] - prev)) if nxt else 1.0
         best = max(row["best_streak"], alive)
 
-        if CARD_AVAILABLE:
-            try:
-                try:
-                    avatar_bytes = await member.display_avatar.replace(size=256, format="png").read()
-                except discord.HTTPException:
-                    avatar_bytes = None
-                bg_image, bg_opacity = await get_card_image(self.db, guild.id, member.id)
-                data = {
-                    "bg_image": bg_image, "bg_opacity": bg_opacity, "name": member.display_name,
-                    "theme": row["active_theme"] or "default", "frame": row["active_frame"],
-                    "streak": alive, "best": best, "state": state, "week": week,
-                    "has_room": gs.channel(guild, "streak") is not None,
-                    "freeze": freeze, "freeze_max": FREEZE_MAX,
-                    "bonus_coins": eff * DAILY_STREAK_BONUS, "bonus_xp": eff * 10,
-                    "next_label": nxt[1] if nxt else None, "next_remaining": (nxt[0] - alive) if nxt else 0, "next_ratio": ratio,
-                    "currency": CURRENCY_NAME,
-                }
-                png = await render_limited(render_streak_card, data, avatar_bytes)
-                out: dict = {"file": discord.File(io.BytesIO(png), filename="streak.png")}
-                if viewer_id == member.id:
-                    out["view"] = StreakView(self, member.id)
-                return out
-            except Exception:
-                log.exception("Streak card rendering failed, falling back to embed")
-
-        embed = make_embed(f"🔥 ستريك {member.display_name}", f"## {alive} يوم متتالي")
-        embed.set_thumbnail(url=member.display_avatar.url)
-        embed.add_field(name="🏆 أطول سلسلة", value=f"{best} يوم")
-        embed.add_field(name="🧊 جليد", value=f"{freeze}/{FREEZE_MAX}")
-        if nxt:
-            embed.add_field(name="🎯 الهدف الجاي", value=f"{nxt[1]} • باقي {nxt[0] - alive} يوم", inline=False)
-        return {"embed": embed}
+        color, note = {
+            "active": (GREEN, "✅ يومك متسجل النهارده."),
+            "at_risk": (GOLD, "⏳ لسه مسجلتش النهارده، الحق سلسلتك."),
+            "frozen": (GOLD, "🧊 الجليد حافظ عليها، سجّل النهارده."),
+            "broken": (RED, "💔 السلسلة اتكسرت، ابدأ من جديد."),
+            "none": (GREY, "ابدأ أول يوم ليك."),
+        }[state]
+        embed = streak_embed(
+            member, title=f"ستريك {member.display_name}", streak=alive, best=best, color=color, note=note,
+            freeze=f"{freeze}/{FREEZE_MAX}",
+        )
+        out: dict = {"embed": embed}
+        if viewer_id == member.id:
+            out["view"] = StreakView(self, member.id)
+        return out
 
     @app_commands.command(name="missions", description="مهامك اليومية والأسبوعية")
     @app_commands.guild_only()

@@ -5,7 +5,9 @@
 """
 from __future__ import annotations
 
+import asyncio
 import io
+import random
 import re
 from typing import TYPE_CHECKING
 
@@ -20,6 +22,7 @@ from pharaohs.logsetup import log
 from pharaohs.utils import guild_settings as gs
 from pharaohs.utils.helpers import day_key, now
 from pharaohs.utils.streak import apply_streak_nick, expire_streaks
+from pharaohs.utils.streak_embed import GREY, streak_embed
 
 if TYPE_CHECKING:
     from pharaohs.bot import PharaohsBot
@@ -59,34 +62,18 @@ def _has_media(message: discord.Message) -> bool:
     )
 
 
-def _server_emoji(guild: discord.Guild) -> discord.Emoji | str:
-    """STREAK_EMOJI لو موجود، وإلا أي إيموجي سيرفر اسمه فيه streak أو fire، وإلا 🔥."""
+def _reaction_pair(guild: discord.Guild, picked: list) -> list:
+    """دايمًا 2 إيموجي مختلفين: اختيار الـ AI، ولو ناقص بنكمّل من إيموجي السيرفر."""
     usable = [e for e in guild.emojis if e.is_usable()]
+    out = list(dict.fromkeys(picked))[:2]
     wanted = STREAK_EMOJI.lower()
-    for e in usable:
-        if wanted and wanted in (e.name.lower(), str(e.id)):
-            return e
-    return next((e for e in usable if "streak" in e.name.lower() or "fire" in e.name.lower()), "🔥")
-
-
-def _streak_embed(member: discord.Member, streak: int, best: int, xp: int, emoji: discord.Emoji | str) -> discord.Embed:
-    goal = next((g for g in (7, 30, 100, 365) if g > streak), streak + 100)
-    filled = int(streak / goal * 12)
-    emb = discord.Embed(
-        title="تم تسجيل الستريك!",
-        description=f"## {emoji} {streak} يوم\n{member.mention}\n`{'▰' * filled}{'▱' * (12 - filled)}` {streak}/{goal}",
-        color=0xF5A623,
-        timestamp=discord.utils.utcnow(),
-    )
-    emb.set_author(name=member.display_name, icon_url=member.display_avatar.url)
-    emb.set_thumbnail(url=member.display_avatar.url)
-    emb.add_field(name="⏮️ السابق", value=f"**{streak - 1}**")
-    emb.add_field(name="🔥 الحالي", value=f"**{streak}**")
-    emb.add_field(name="🏆 الأفضل", value=f"**{best}**")
-    if xp:
-        emb.add_field(name="✨ المكافأة", value=f"**+{xp} XP**", inline=False)
-    emb.set_footer(text="ارجع بكرة بصورة أو ستيكر عشان سلسلتك تكمل", icon_url=member.guild.icon.url if member.guild.icon else None)
-    return emb
+    preferred = [e for e in usable if wanted and wanted in (e.name.lower(), str(e.id))]
+    preferred += [e for e in usable if "streak" in e.name.lower() or "fire" in e.name.lower()]
+    for pool in (preferred, random.sample(usable, len(usable)), ["🔥", "✨"]):
+        for e in pool:
+            if len(out) < 2 and e not in out:
+                out.append(e)
+    return out
 
 
 class StreakRoom(commands.Cog):
@@ -120,35 +107,37 @@ class StreakRoom(commands.Cog):
             await self.db.execute(
                 "INSERT OR IGNORE INTO streak_nicks (guild_id, user_id) VALUES (?,?)", (guild.id, member.id)
             )
-        emoji = _server_emoji(guild)
-        if not counted:   # متسجل النهارده: نقوله بدل ما نسكت
-            done = discord.Embed(
-                title="استريكك متسجل بالفعل ✅",
-                description=f"{member.mention} سجّلت يومك النهارده خلاص.\n## {emoji} {streak} يوم\nارجع بكرة عشان تزوّدها.",
-                color=0x5865F2,
-            )
-            done.set_thumbnail(url=member.display_avatar.url)
+        picked: list = []
+        ai = self.bot.get_cog("AIChat")
+        if ai is not None:
             try:
-                await message.add_reaction(emoji)
-                await message.reply(
-                    embed=done, mention_author=False, delete_after=30,
-                    allowed_mentions=discord.AllowedMentions.none(),
-                )
+                picked = await asyncio.wait_for(ai.pick_reactions(message), 15)  # type: ignore[attr-defined]
+            except Exception as e:   # الـ AI واقف أو بطيء: الستريك يتسجّل عادي
+                log.warning("Streak emoji pick failed: %s", type(e).__name__)
+        pair = _reaction_pair(guild, picked)
+        for e in pair:
+            try:
+                await message.add_reaction(e)
             except discord.HTTPException:
-                log.warning("Could not answer repeated streak in %s", message.channel.id)
-            return
-        try:
-            await message.add_reaction(emoji)
-        except discord.HTTPException:
-            log.warning("Could not react to streak message in %s", message.channel.id)
-        best = (await self.db.get_member(guild.id, member.id))["best_streak"]
-        try:
-            await message.reply(
-                embed=_streak_embed(member, streak, best, bonus, emoji),
-                mention_author=False, allowed_mentions=discord.AllowedMentions.none(),
+                log.warning("Could not react to streak message in %s", message.channel.id)
+        row = await self.db.get_member(guild.id, member.id)
+        shown = " ".join(str(e) for e in pair)
+        if counted:
+            embed = streak_embed(
+                member, title="تم تسجيل الستريك", streak=streak, best=row["best_streak"], xp=bonus, emojis=shown,
+                note="ارجع بكرة بصورة أو ستيكر عشان سلسلتك تكمل.",
             )
+        else:   # متسجل النهارده: نقوله بدل ما نسكت
+            embed = streak_embed(
+                member, title="متسجل قبل كده", streak=streak, best=row["best_streak"], color=GREY,
+                note=f"**متتفزلكش، انت سجلته قبل كدا** {pair[0]}",
+            )
+        try:   # من غير delete_after: الإيمبد بيفضل
+            await message.reply(embed=embed, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
         except discord.HTTPException:
             log.warning("Could not confirm streak in %s", message.channel.id)
+        if not counted:
+            return
         if bonus:
             await journey.add_xp(member, bonus, message.channel)  # type: ignore[attr-defined]
         await journey.check_badges(member, message.channel)  # type: ignore[attr-defined]
