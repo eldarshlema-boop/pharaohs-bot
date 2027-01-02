@@ -1,4 +1,4 @@
-"""صالة الفراعنة (Discord Activity): «المقبرة». اختصارات: صالة / مقبرة."""
+"""الصالة (Discord Activity): «المقبرة». اختصارات: صالة / مقبرة."""
 from __future__ import annotations
 
 import asyncio, json, os, random, secrets, time
@@ -9,6 +9,8 @@ from aiohttp import web
 from discord.ext import commands
 from discord.http import Route
 
+from pharaohs.cogs.hall_cards import Table
+from pharaohs.cogs.hall_games import HallGames
 from pharaohs.logsetup import log
 
 STATIC = Path(__file__).resolve().parent.parent / "activity"
@@ -100,7 +102,7 @@ class Room:
         if channel:
             try:
                 await channel.send(
-                    embed=discord.Embed(title=f"المقبرة: {self.msg}", color=0xD4AF37,
+                    embed=discord.Embed(title=f"المقبرة: {self.msg}", color=0x8F74D6,
                                         description=f"الفريق: {team}\nوصلتوا للأوضة {self.level}/{LEVELS}{cursed}"),
                     allowed_mentions=discord.AllowedMentions.none())
             except discord.HTTPException:
@@ -134,11 +136,18 @@ class EnterView(discord.ui.View):
         self.cog = cog
 
     async def _go(self, interaction: discord.Interaction, game: str) -> None:
+        off = "الصالة لسه متفعلتش: فعّل Activities للبوت **{}** من Developer Portal واعمل ريستارت."
+        bot = self.cog.bot
+        name = bot.user.name if bot.user else "ده"
+        # من غير العلامة دي ديسكورد بيرفض الفتح، فبنقول السبب على طول
+        if not bot.application_flags.embedded:
+            await interaction.response.send_message(off.format(name), ephemeral=True)
+            return
         self.cog.pending[interaction.channel_id] = game
         try:
             await interaction.response.launch_activity()
-        except discord.HTTPException:
-            await interaction.response.send_message("الصالة لسه متفعلتش: لازم Activities تتفعل من Developer Portal.", ephemeral=True)
+        except discord.HTTPException as e:
+            log.warning("arcade: launch failed (code %s)", e.code)
 
     @discord.ui.button(label="ادخل الصالة", emoji="🏛", style=discord.ButtonStyle.primary, custom_id="ph:arc:hall")
     async def hall(self, interaction: discord.Interaction, _: discord.ui.Button) -> None:
@@ -155,6 +164,8 @@ class Arcade(commands.Cog):
         self.rooms: dict[str, Room] = {}
         self.tokens: dict[str, tuple[int, str]] = {}
         self.pending: dict[int, str] = {}
+        self.avatars: dict[int, str] = {}
+        self.games = HallGames(bot)
 
     async def cog_load(self) -> None:
         self.bot.add_view(EnterView(self))
@@ -162,11 +173,16 @@ class Arcade(commands.Cog):
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message) -> None:
         word = message.content.strip().lstrip("./!")
+        if not message.author.bot and message.content:     # شات الروم بيظهر على الترابيزة
+            for room in list(self.rooms.values()):
+                if room.channel_id == message.channel.id and hasattr(room, "table"):
+                    room.table.say(message.author.display_name, message.clean_content)
+                    await room.table.push()
         if message.author.bot or message.guild is None or word not in ("صالة", "الصالة", "صاله", "مقبرة", "المقبرة", "مقبره"):
             return
         view = EnterView(self)
         view.remove_item(view.hall if "مقبر" in word else view.tomb)
-        text = "**المقبرة** ⚱ محبوسين، وكل واحد معاه حل التاني. ادخلوا فويس واتكلموا." if "مقبر" in word else "**صالة الفراعنة** 🏛"
+        text = "**المقبرة** ⚱ محبوسين، وكل واحد معاه حل التاني. ادخلوا فويس واتكلموا." if "مقبر" in word else "**الصالة** 🏛"
         await message.reply(text, view=view, mention_author=False)
 
 
@@ -179,7 +195,7 @@ def mount(app: web.Application, bot) -> None:
 
     async def static(request: web.Request) -> web.StreamResponse:
         name = request.match_info.get("name") or "index.html"
-        if name not in ("index.html", "app.js", "sdk.js"):
+        if name not in ("index.html", "app.js", "games.js", "cards.js", "theme.js", "sdk.js", "logo.png", "Tajawal-Bold.ttf", "Tajawal-Medium.ttf"):
             raise web.HTTPNotFound()
         return web.FileResponse(STATIC / name, headers={"Cache-Control": "no-cache"})
 
@@ -202,6 +218,8 @@ def mount(app: web.Application, bot) -> None:
             async with s.get("https://discord.com/api/users/@me", headers={"Authorization": f"Bearer {access}"}) as r:
                 user = await r.json()
         uid = int(user["id"])
+        if user.get("avatar"):
+            cog.avatars[uid] = f"https://cdn.discordapp.com/avatars/{uid}/{user['avatar']}.png?size=128"
         session = secrets.token_urlsafe(24)
         cog.tokens[session] = (uid, (user.get("global_name") or user["username"])[:32])
         while len(cog.tokens) > 2000:
@@ -235,6 +253,17 @@ def mount(app: web.Application, bot) -> None:
                     continue
                 try:
                     d = json.loads(m.data)
+                    if d["op"] == "c":
+                        if not hasattr(room, "table"):
+                            room.table = Table(room)
+                            room.table.avatars = cog.avatars
+                        await room.table.handle(uid, d)
+                        continue
+                    if d["op"] == "g":
+                        gid = int(info["location"].get("guild_id") or 0)
+                        if gid:
+                            await cog.games.handle(ws, uid, gid, d)
+                        continue
                     if d["op"] == "start" and room.phase != "play" and uid == next(iter(room.socks), 0):
                         room.msg = ""
                         room.start()
