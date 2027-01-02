@@ -22,7 +22,7 @@ from pharaohs.logsetup import log
 from pharaohs.utils import guild_settings as gs
 from pharaohs.utils.helpers import day_key, now
 from pharaohs.utils.streak import apply_streak_nick, expire_streaks
-from pharaohs.utils.streak_embed import GREY, streak_embed
+from pharaohs.utils.streak_embed import streak_embed
 
 if TYPE_CHECKING:
     from pharaohs.bot import PharaohsBot
@@ -120,20 +120,18 @@ class StreakRoom(commands.Cog):
                 await message.add_reaction(e)
             except discord.HTTPException:
                 log.warning("Could not react to streak message in %s", message.channel.id)
-        row = await self.db.get_member(guild.id, member.id)
-        shown = " ".join(str(e) for e in pair)
-        if counted:
-            embed = streak_embed(
-                member, title="تم تسجيل الستريك", streak=streak, best=row["best_streak"], xp=bonus, emojis=shown,
-                note="ارجع بكرة بصورة أو ستيكر عشان سلسلتك تكمل.",
-            )
-        else:   # متسجل النهارده: نقوله بدل ما نسكت
-            embed = streak_embed(
-                member, title="متسجل قبل كده", streak=streak, best=row["best_streak"], color=GREY,
-                note=f"**متتفزلكش، انت سجلته قبل كدا** {pair[0]}",
-            )
-        try:   # من غير delete_after: الإيمبد بيفضل
-            await message.reply(embed=embed, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+        none = discord.AllowedMentions.none()
+        try:   # من غير delete_after: الرد بيفضل
+            if not counted:   # متسجل قبل كده: رسالة عادية، الجملة بس
+                await message.reply(
+                    f"متتفزلكش، انت سجلته قبل كدا {pair[0]}", mention_author=False, allowed_mentions=none,
+                )
+                return
+            embed = streak_embed(member, title="تم تسجيل الستريك!", streak=streak, emoji=str(pair[0]))
+            embed.add_field(name="السابق", value=str(streak - 1))
+            embed.add_field(name="الحالي", value=str(streak))
+            embed.add_field(name="XP", value=f"+{bonus}")
+            await message.reply(embed=embed, mention_author=False, allowed_mentions=none)
         except discord.HTTPException:
             log.warning("Could not confirm streak in %s", message.channel.id)
         if not counted:

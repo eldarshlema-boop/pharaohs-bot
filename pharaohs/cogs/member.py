@@ -39,7 +39,7 @@ from pharaohs.pil_compat import CARD_AVAILABLE
 from pharaohs.shop.config import FREEZE_MAX, FREEZE_PRICE
 from pharaohs.shop.helpers import get_active_shield, get_card_image, get_perk, set_perk
 from pharaohs.utils import guild_settings as gs
-from pharaohs.utils.streak_embed import GOLD, GREEN, GREY, RED, streak_embed
+from pharaohs.utils.streak_embed import streak_embed
 from pharaohs.utils.economy import money
 from pharaohs.utils.embeds import compact_number, format_minutes, make_embed
 from pharaohs.utils.helpers import (
@@ -564,17 +564,13 @@ class MemberCommands(commands.Cog):
             state, alive, start = "none", 0, 0
         best = max(row["best_streak"], alive)
 
-        color, note = {
-            "active": (GREEN, "✅ يومك متسجل النهارده."),
-            "at_risk": (GOLD, "⏳ لسه مسجلتش النهارده، الحق سلسلتك."),
-            "frozen": (GOLD, "🧊 الجليد حافظ عليها، سجّل النهارده."),
-            "broken": (RED, "💔 السلسلة اتكسرت، ابدأ من جديد."),
-            "none": (GREY, "ابدأ أول يوم ليك."),
+        note = {
+            "active": "", "at_risk": "⏳ لسه مسجلتش النهارده.", "frozen": "🧊 الجليد حافظ عليها، سجّل النهارده.",
+            "broken": "💔 السلسلة اتكسرت.", "none": "",
         }[state]
-        embed = streak_embed(
-            member, title=f"ستريك {member.display_name}", streak=alive, best=best, color=color, note=note,
-            freeze=f"{freeze}/{FREEZE_MAX}",
-        )
+        embed = streak_embed(member, title="الستريك", streak=alive, emoji="🔥", note=note)
+        embed.add_field(name="الأطول", value=str(best))
+        embed.add_field(name="الجليد", value=f"{freeze}/{FREEZE_MAX}")
         out: dict = {"embed": embed}
         if viewer_id == member.id:
             out["view"] = StreakView(self, member.id)
