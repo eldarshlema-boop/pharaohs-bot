@@ -1450,6 +1450,7 @@ TABS.splice(2, 0, ["الميزات", Object.entries(FT).map(([k, d]) => [k, d.ic
 
 /* ── التحكم الكامل في التذاكر: شكل اللوحة / البانر والصور (رفع أو لينك) / الأنواع / الإيموجي / الرولات والرومات / النشر ── */
 const TK_ERR = {
+  knowledge: "اكتب السؤال (لحد 300 حرف) والإجابة (لحد 4000 حرف).",
   title: "العنوان لازم يكون من 1 لـ 80 حرف.", description: "الوصف غلط: اللوحة من 1 لـ 1500 حرف، والنوع لحد 100 حرف.", color: "اللون لازم هيكس مثل #8B5CF6.",
   footer: "الفوتر أقصاه 100 حرف.", bad_url: "اللينك لازم يبدأ بـ http:// أو https:// ويكون لينك صورة مباشر.", number: "اكتب أرقام صحيحة.",
   brand: "الشعار أقصاه 100 حرف واللينك 200.",
@@ -1757,6 +1758,43 @@ function tkExtraCard() {
     h("div", { class: "ft-acts" }, add)));
 }
 
+/* مساعد التذاكر الذكي: إعداداته والمعلومات اللي متعلمها */
+function tkAiCard() {
+  const d = tk.data, gid = tk.gid, ai = d.ai;
+  if (!ai) return h("article", { class: "card full" }, h("h4", {}, "مساعد التذاكر الذكي"), h("p", { class: "muted" }, "المساعد مش متحمّل في البوت."));
+  if (!tk.ai || tk.ai.gid !== gid) tk.ai = { gid, enabled: ai.enabled, ask_role_id: ai.ask_role_id, ask_channel_id: ai.ask_channel_id, question: "", answer: "" };
+  const f = tk.ai;
+  const send = async (body, btn, after) => {
+    btn.disabled = true;
+    try { const r = await tkCall("ai", body); if (tk.gid !== gid) return; tkAdopt(r); if (after) after(); toast(r.message || "تم"); tkDraw(); }
+    catch (e) { const m = tkErr(e); if (m) toast(m, true); btn.disabled = false; }
+  };
+  const save = h("button", { class: "btn primary", type: "button" }, "حفظ المساعد");
+  save.onclick = () => send({ op: "save", enabled: f.enabled, ask_role_id: f.ask_role_id, ask_channel_id: f.ask_channel_id }, save);
+  const q = h("input", { class: "inp", maxlength: 300, placeholder: "السؤال أو الموضوع", dir: "auto", "aria-label": "السؤال" });
+  q.value = f.question; q.oninput = () => { f.question = q.value; };
+  const a = h("textarea", { class: "inp ft-ta", maxlength: 4000, placeholder: "الإجابة", dir: "auto", "aria-label": "الإجابة" });
+  a.value = f.answer; a.oninput = () => { f.answer = a.value; };
+  const add = h("button", { class: "btn", type: "button" }, "علّمه المعلومة");
+  add.onclick = () => {
+    if (!f.question.trim() || !f.answer.trim()) return toast(TK_ERR.knowledge, true);
+    send({ op: "add", question: f.question, answer: f.answer }, add, () => { f.question = ""; f.answer = ""; });
+  };
+  const rows = ai.knowledge.map((k) => {
+    const del = h("button", { class: "rm", type: "button" }, "مسح");
+    del.onclick = () => { if (confirm("تمسح المعلومة دي؟")) send({ op: "delete", id: k.id }, del); };
+    return mrow(k.question, k.answer, del);
+  });
+  return h("article", { class: "card full" }, h("h4", {}, "مساعد التذاكر الذكي"),
+    ai.has_key ? null : h("p", { class: "muted" }, "مفيش مفتاح AI شغال، فالمساعد مش هيرد."),
+    mrow("تشغيل المساعد", "بيرد على صاحب التذكرة لحد ما إداري يستلم.", sw(!!f.enabled, (v) => { f.enabled = v; })),
+    tkRow("رول المنشن", "اللي بيتمنشن لما المساعد ميعرفش. فاضي = رولات الدعم.", ftPick(tkRoleOpts(), f.ask_role_id, "— رولات الدعم —", (v) => { f.ask_role_id = v || null; })),
+    tkRow("روم الأسئلة", "فاضي = جوه التذكرة نفسها.", ftPick(tkChOpts("text"), f.ask_channel_id, "— جوه التذكرة —", (v) => { f.ask_channel_id = v || null; })),
+    h("div", { class: "ft-acts" }, save),
+    h("h4", {}, "المعلومات اللي متعلمها (" + ai.total + ")"), ...rows,
+    h("div", { class: "tk-form" }, q, a, h("div", { class: "ft-acts" }, add)));
+}
+
 /* باقي البطاقات */
 function tkHead() {
   const pub = tk.data.panel.published, gid = tk.gid;
@@ -1826,7 +1864,7 @@ function tkOptionsCard() {
 
 function tkDraw() {
   const box = tk.box, y = window.scrollY; if (!box || !tk.data) return;
-  clear(box).append(tkHead(), tkLookCard(), tkTypesCard(), tkExtraCard(), tkApplyCard(), tkTeamCard(), tkOptionsCard());
+  clear(box).append(tkHead(), tkLookCard(), tkTypesCard(), tkExtraCard(), tkAiCard(), tkApplyCard(), tkTeamCard(), tkOptionsCard());
   tk.bar = h("div", { class: "savebar hidden" }, h("span", {}, ico("warn"), " في تعديلات لسه متحفظتش"), h("span", { class: "end" },
     h("button", { class: "btn ghost", type: "button", onclick: () => { tk.s = JSON.parse(tk.snap); tkDraw(); } }, "تراجع"),
     h("button", { class: "btn primary", type: "button", onclick: tkSave }, "حفظ التغييرات")));
@@ -1845,7 +1883,7 @@ async function tkSave() {
 async function renderTkEditor() {
   const box = $("tkPane"), gid = state.gid; box.dataset.t = "tickets";
   const live = () => state.gid === gid && state.tab === "tickets";
-  tk.box = box; tk.data = null; tk.tf = null;
+  tk.box = box; tk.data = null; tk.tf = null; tk.ai = null;
   clear(box).append(h("article", { class: "card full" }, h("p", { class: "muted" }, "بيحمّل إعدادات التذاكر…")));
   let d; try { d = await api(`/api/guild/${gid}/tickets/config`); if (!live()) return; if (!d.available) throw 0; }
   catch (e) { if (!live()) return; return clear(box).append(h("article", { class: "card full" }, h("h4", {}, ico("tickets"), "التحكم في التذاكر مش موصّل"), h("p", { class: "muted small" }, "مسارات التذاكر مش متركّبة في البوت. تأكد إن cogs/tickets.py و cogs/dashboard.py اتحدّثوا واعمل ريستارت."))); }

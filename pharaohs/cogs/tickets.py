@@ -376,6 +376,28 @@ class Tickets(commands.Cog):
         tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         tmp.replace(path)
 
+    async def add_extra_panel(self, guild: discord.Guild, channel: discord.TextChannel, panel: dict[str, Any]) -> discord.Message:
+        wanted = {str(i) for i in panel["types"]}
+        options = [o for o in await self.panel_options_all(guild.id) if o.value in wanted]
+        msg = await channel.send(embed=await self.extra_embed(guild, panel), view=PanelView(self, options))
+        panel["message_id"] = msg.id
+        self.save_extra_panels(guild.id, [*self.extra_panels(guild.id), panel])
+        await self.refresh_panel(guild)   # النوع يختفي من اللوحة الأساسية
+        return msg
+
+    async def remove_extra_panels(self, guild: discord.Guild, gone: list[dict[str, Any]]) -> None:
+        ids = {p["message_id"] for p in gone}
+        self.save_extra_panels(guild.id, [p for p in self.extra_panels(guild.id) if p["message_id"] not in ids])
+        for p in gone:
+            channel = guild.get_channel(p["channel_id"])
+            if not isinstance(channel, discord.TextChannel):
+                continue
+            try:
+                await (await channel.fetch_message(p["message_id"])).delete()
+            except discord.HTTPException:
+                pass
+        await self.refresh_panel(guild)   # النوع يرجع للوحة الأساسية
+
     async def view_for(self, gid: int, message_id: int) -> PanelView:
         """قايمة اللوحة اللي الرسالة دي منها (عشان اللوحة الإضافية ماتاخدش أنواع الأساسية)."""
         panel = next((p for p in self.extra_panels(gid) if p["message_id"] == message_id), None)
@@ -1328,6 +1350,8 @@ class Tickets(commands.Cog):
                 "questions": [{"key": q[0], "label": labels[q[0]]} for q in QUESTIONS],
             },
             "available": True,
+            "extra_panels": self._web_extra(guild),
+            "ai": await self._web_ai_view(guild),
             "config": {
                 "title": cfg["title"], "description": cfg["description"], "color": f"#{cfg['color']:06X}", "footer": cfg["footer"] or "",
                 "thumbnail": cfg["thumbnail"] or "", "image": cfg["image"] or "",
@@ -1353,6 +1377,95 @@ class Tickets(commands.Cog):
             "emojis": emojis, "emoji_limit": guild.emoji_limit,
             "emoji_count": sum(1 for e in guild.emojis if not e.animated),
         }
+
+    def _web_extra(self, guild: discord.Guild) -> list[dict[str, Any]]:
+        out = []
+        for p in self.extra_panels(guild.id):
+            ch = guild.get_channel(p["channel_id"])
+            out.append({"message_id": str(p["message_id"]), "title": p["title"], "types": p["types"],
+                        "channel": ch.name if ch else "روم ممسوح",
+                        "url": f"https://discord.com/channels/{guild.id}/{p['channel_id']}/{p['message_id']}"})
+        return out
+
+    async def _web_ai_view(self, guild: discord.Guild) -> dict[str, Any] | None:
+        ai: Any = self.bot.get_cog("TicketAI")
+        if ai is None:
+            return None
+        cfg = await ai.config(guild.id)
+        rows = await self.db.fetchall(
+            "SELECT id, question, answer FROM ticket_ai_knowledge WHERE guild_id=? ORDER BY id DESC", (guild.id,))
+        return {
+            "enabled": ai.enabled(guild.id), "has_key": bool(ai.available()),
+            "ask_role_id": str(cfg["ask_role_id"]) if cfg["ask_role_id"] else None,
+            "ask_channel_id": str(cfg["ask_channel_id"]) if cfg["ask_channel_id"] else None,
+            "total": len(rows),
+            "knowledge": [{"id": r["id"], "question": r["question"], "answer": r["answer"][:200]} for r in rows[:100]],
+        }
+
+    async def web_ai(self, guild: discord.Guild, body: dict[str, Any]) -> dict[str, Any]:
+        """إعدادات المساعد الذكي ومعلوماته من الداشبورد."""
+        ai: Any = self.bot.get_cog("TicketAI")
+        if ai is None:
+            raise WebBad("unavailable", 502)
+        op = body.get("op")
+        if op == "save":
+            role = self._sid(body.get("ask_role_id"))
+            room = self._sid(body.get("ask_channel_id"))
+            if role and guild.get_role(role) is None:
+                raise WebBad("role")
+            if room and not isinstance(guild.get_channel(room), discord.TextChannel):
+                raise WebBad("channel")
+            await ai.set_enabled(guild.id, bool(body.get("enabled")))
+            await ai.set_config(guild.id, "ask_role_id", role)
+            await ai.set_config(guild.id, "ask_channel_id", room)
+            message = "اتحفظت إعدادات المساعد"
+        elif op == "add":
+            question = str(body.get("question") or "").strip()
+            answer = str(body.get("answer") or "").strip()
+            if not 1 <= len(question) <= 300 or not 1 <= len(answer) <= 4000:
+                raise WebBad("knowledge")
+            await ai.add_knowledge(guild.id, question, answer, 0)
+            message = "المساعد اتعلّم المعلومة"
+        elif op == "delete":
+            number = self._sid(body.get("id"))
+            if not number or not await self.db.execute(
+                    "DELETE FROM ticket_ai_knowledge WHERE guild_id=? AND id=?", (guild.id, number)):
+                raise WebBad("invalid")
+            message = "اتمسحت المعلومة"
+        else:
+            raise WebBad("invalid")
+        return {**await self.web_view(guild), "message": message}
+
+    async def _web_extra_op(self, guild: discord.Guild, body: dict[str, Any]) -> dict[str, Any]:
+        if body.get("op") == "extra_remove":
+            gone = [p for p in self.extra_panels(guild.id) if str(p["message_id"]) == str(body.get("message_id"))]
+            if not gone:
+                raise WebBad("invalid")
+            await self.remove_extra_panels(guild, gone)
+            return {**await self.web_view(guild), "message": "اتمسحت اللوحة"}
+        ch = guild.get_channel(self._sid(body.get("channel_id")) or 0)
+        if not isinstance(ch, discord.TextChannel):
+            raise WebBad("channel")
+        title = str(body.get("title") or "").strip()
+        desc = str(body.get("description") or "").strip()
+        image = str(body.get("image") or "").strip()
+        if not 1 <= len(title) <= 200:
+            raise WebBad("title")
+        if len(desc) > 2000:
+            raise WebBad("description")
+        if image and not (image.startswith("https://") and clean_url(image)):
+            raise WebBad("bad_url")
+        have = {t["id"] for t in await self.store.types(guild.id)}
+        raw = body.get("types")
+        types = list(dict.fromkeys(i for i in (self._sid(x) for x in raw) if i in have))[:25] if isinstance(raw, list) else []
+        if not types:
+            raise WebBad("no_types")
+        panel = {"channel_id": ch.id, "message_id": 0, "title": title, "description": desc, "image": image, "types": types}
+        try:
+            await self.add_extra_panel(guild, ch, panel)
+        except discord.Forbidden:
+            raise WebBad("no_perm", 403)
+        return {**await self.web_view(guild), "message": "اتنشرت اللوحة الإضافية"}
 
     async def _web_refresh(self, guild: discord.Guild) -> bool:
         try:
@@ -1636,6 +1749,8 @@ class Tickets(commands.Cog):
                 "message": "اتضافت الإيموجي للسيرفر"}
 
     async def web_publish(self, guild: discord.Guild, body: dict[str, Any]) -> dict[str, Any]:
+        if body.get("op") in ("extra_add", "extra_remove"):
+            return await self._web_extra_op(guild, body)
         if body.get("op") == "refresh":
             if not await self.refresh_panel(guild):
                 raise WebBad("no_panel")
@@ -1732,15 +1847,10 @@ class Tickets(commands.Cog):
             return await interaction.followup.send(f"❌ نوع مش موجود. الأنواع المتاحة: {listed}"[:2000], ephemeral=True)
         panel = {"channel_id": channel.id, "message_id": 0, "title": title, "description": description or "", "image": image or "",
                  "types": list(dict.fromkeys(have[n.casefold()]["id"] for n in names))[:25]}
-        wanted = {str(i) for i in panel["types"]}
-        options = [o for o in await self.panel_options_all(guild.id) if o.value in wanted]
         try:
-            msg = await channel.send(embed=await self.extra_embed(guild, panel), view=PanelView(self, options))
+            msg = await self.add_extra_panel(guild, channel, panel)
         except discord.HTTPException as e:
             return await interaction.followup.send(f"❌ معرفتش أنشر: {e.text or e.status}", ephemeral=True)
-        panel["message_id"] = msg.id
-        self.save_extra_panels(guild.id, [*self.extra_panels(guild.id), panel])
-        await self.refresh_panel(guild)   # النوع يختفي من اللوحة الأساسية
         await interaction.followup.send(f"✅ اتنشرت اللوحة: {msg.jump_url}", ephemeral=True)
 
     @ticket.command(name="extra_remove", description="امسح اللوحات الإضافية اللي في روم (للإدارة)")
@@ -1753,13 +1863,7 @@ class Tickets(commands.Cog):
         if not gone:
             return await interaction.response.send_message("مفيش لوحة إضافية في الروم ده.", ephemeral=True)
         await interaction.response.defer(ephemeral=True)
-        self.save_extra_panels(gid, [p for p in panels if p["channel_id"] != channel.id])
-        for p in gone:
-            try:
-                await (await channel.fetch_message(p["message_id"])).delete()
-            except discord.HTTPException:
-                pass
-        await self.refresh_panel(interaction.guild)   # النوع يرجع للوحة الأساسية
+        await self.remove_extra_panels(interaction.guild, gone)
         await interaction.followup.send(f"🗑️ اتمسحت {len(gone)} لوحة.", ephemeral=True)
 
     @ticket.command(name="close", description="اقفل التذكرة الحالية")
@@ -2261,7 +2365,7 @@ def mount(app, bot, guard, prefix: str = "/api") -> None:
         if not isinstance(body, dict):
             return _err("invalid", 400)
         op = request.match_info["op"]
-        handler = {"save": cog.web_save, "type": cog.web_type, "image": cog.web_image, "emoji": cog.web_emoji, "publish": cog.web_publish, "apply": cog.web_apply}.get(op)
+        handler = {"save": cog.web_save, "type": cog.web_type, "image": cog.web_image, "emoji": cog.web_emoji, "publish": cog.web_publish, "apply": cog.web_apply, "ai": cog.web_ai}.get(op)
         if handler is None:
             return _err("notfound", 404)
         try:
