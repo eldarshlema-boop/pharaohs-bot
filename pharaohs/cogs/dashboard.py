@@ -110,6 +110,8 @@ class Dashboard(commands.Cog):
             log.warning("Dashboard: كلمة السر قصيرة (أقل من 8)، اللوحة متقفلة. حط كلمة أقوى.")
             return
         app = web.Application(middlewares=[self._middleware], client_max_size=8 * 1024 * 1024)   # 8MB: صور الترحيب والتذاكر بتتبعت base64
+        from pharaohs.cogs.arcade import mount as mount_arcade
+        mount_arcade(app, self.bot)   # صالة الألعاب (Discord Activity) على /activity
         app.router.add_get("/", self._index)
         app.router.add_get("/static/{name}", self._static)
         app.router.add_get("/favicon.ico", self._favicon)
@@ -243,6 +245,8 @@ class Dashboard(commands.Cog):
     @web.middleware
     async def _middleware(self, request: web.Request, handler):
         path = request.path
+        if path == "/activity" or path.startswith("/activity/"):   # بتتعرض جوه iframe ديسكورد، وليها دخولها الخاص
+            return await handler(request)
         if path.startswith("/api/") and path != "/api/login":
             if not self._valid(request.cookies.get("pd_session")):
                 return _json({"error": "auth"}, 401)

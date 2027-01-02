@@ -232,7 +232,6 @@ class TicketAI(commands.Cog):
         self._seq: dict[int, int] = {}                     # channel_id → رقم آخر رسالة (عشان التجميع)
         self._locks: dict[int, asyncio.Lock] = {}
         self._tasks: set[asyncio.Task] = set()
-        self._picked: dict[int, float] = {}                # إداري → آخر مرة اتمنشن (عشان الدور يلف)
 
     async def cog_load(self) -> None:
         await self.db.execute(
@@ -504,31 +503,23 @@ class TicketAI(commands.Cog):
             if question and (not handoff or (await self.config(gid))["ask_channel_id"]):
                 await self._ask_team(channel, ticket, question)
 
-    async def _pick_admin(self, guild: discord.Guild, ticket: dict[str, Any]) -> discord.Member | None:
-        """إداري واحد: المستلم لو موجود، وإلا أقل واحد ماسك تذاكر مفتوحة (والدور بيلف عند التساوي)."""
+    async def _mention(self, guild: discord.Guild, ticket: dict[str, Any]) -> tuple[str | None, discord.AllowedMentions]:
+        """المنشن: مستلم التذكرة لو موجود، وإلا الرول المسؤول عن نوعها (ولو ملوش: رولات الدعم، وبعدها رول المساعد)."""
         claimer = guild.get_member(ticket.get("claimed_by") or 0)
         if claimer is not None:
-            return claimer
+            return claimer.mention, discord.AllowedMentions(everyone=False, roles=False, users=[claimer])
         tickets = self._tickets()
         cfg = await tickets.store.config(guild.id)
         ttype = await tickets.store.get_type(ticket["type_id"]) if ticket.get("type_id") else None
         roles = await tickets.staff_roles_for(guild, cfg, ttype)
-        extra = guild.get_role((await self.config(guild.id))["ask_role_id"] or 0)
-        team: dict[int, discord.Member] = {}
-        for group in (roles, [extra] if extra else []):   # رولات التذكرة الأول، ولو فاضية رول المساعد
-            team = {m.id: m for r in group for m in r.members if not m.bot and m.id != ticket["user_id"]}
-            if team:
-                break
-        if not team:
-            log.warning("ticket ai: no staff member to mention in guild %s", guild.id)
-            return None
-        rows = await self.db.fetchall(
-            "SELECT claimed_by, COUNT(*) AS n FROM tickets WHERE guild_id=? AND status='open' "
-            "AND claimed_by IS NOT NULL GROUP BY claimed_by", (guild.id,))
-        load = {r["claimed_by"]: r["n"] for r in rows}
-        uid = min(team, key=lambda i: (load.get(i, 0), self._picked.get(i, 0.0), i))
-        self._picked[uid] = time.monotonic()
-        return team[uid]
+        if not roles:
+            extra = guild.get_role((await self.config(guild.id))["ask_role_id"] or 0)
+            roles = [extra] if extra else []
+        if not roles:
+            log.warning("ticket ai: no staff role to mention in guild %s", guild.id)
+            return None, discord.AllowedMentions.none()
+        return (" ".join(r.mention for r in roles),
+                discord.AllowedMentions(everyone=False, users=False, roles=list(roles)))
 
     async def _ask_team(self, channel: discord.TextChannel, ticket: dict[str, Any], question: str) -> None:
         now = time.monotonic()
@@ -537,7 +528,7 @@ class TicketAI(commands.Cog):
         self._asked[channel.id] = now
         guild = channel.guild
         mine = await self.config(guild.id)
-        admin = await self._pick_admin(guild, ticket)
+        ping, allowed = await self._mention(guild, ticket)
         room = guild.get_channel(mine["ask_channel_id"] or 0)
 
         async def post(target: discord.TextChannel, in_room: bool) -> None:
@@ -545,10 +536,10 @@ class TicketAI(commands.Cog):
             if in_room:
                 fields.append(("التذكرة", channel.mention, True))
             await target.send(
-                content=admin.mention if admin else None,
+                content=ping,
                 embed=warn_embed("⚠️ سؤال مش فاهمه", "معنديش إجابته. فهّموني وهفتكرها بعد كده.", fields=fields),
                 view=TeachRoomView(self) if in_room else AskTeamView(self),
-                allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[admin] if admin else False))
+                allowed_mentions=allowed)
 
         if isinstance(room, discord.TextChannel):
             try:
@@ -598,11 +589,11 @@ class TicketAI(commands.Cog):
     async def _handoff(self, channel: discord.TextChannel, ticket: dict[str, Any], *, reply: str = "") -> None:
         if not await self._silence(channel.id):
             return
-        admin = await self._pick_admin(channel.guild, ticket)
+        ping, allowed = await self._mention(channel.guild, ticket)
         await channel.send(
-            content=admin.mention if admin else None,
+            content=ping,
             embed=bubble(reply or "تمام، إداري هيرد عليك في أقرب وقت."),
-            allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[admin] if admin else False))
+            allowed_mentions=allowed)
         await channel.send(view=StaffView(self))   # زراير الإدارة لوحدها، بعيد عن الرد
 
     async def close_summary(self, channel: discord.TextChannel, ticket: dict[str, Any]) -> str:

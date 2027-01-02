@@ -106,6 +106,7 @@ from pharaohs.cogs.shortcuts import Shortcuts
 from pharaohs.cogs.status import StatusRotator
 from pharaohs.cogs.streak_room import StreakRoom
 from pharaohs.cogs.owner_tools import OwnerTools
+from pharaohs.cogs.arcade import Arcade
 from pharaohs.cogs.bot_ad import BotAd
 from pharaohs.cogs.bot_presence import BotPresence
 from pharaohs.cogs.top import TopCommand
@@ -430,6 +431,7 @@ class PharaohsBot(commands.Bot):
         await self.add_cog(BrainSolo(self))
         await self.add_cog(AFK(self))
         await self.add_cog(Shortcuts(self))
+        await self.add_cog(Arcade(self))   # صالة / مقبرة
         await self.add_cog(Shop(self))
         await self.add_cog(BotLock(self))
         await self.add_cog(Cosmetics(self))
@@ -495,11 +497,23 @@ class PharaohsBot(commands.Bot):
                 # 50001 Missing Access: DEV_GUILD_ID مش ID سيرفر صح، أو البوت مش فيه، أو اتدعى من غير applications.commands
                 log.error("DEV_GUILD_ID=%s مرفوض (Missing Access). اتأكد إنه ID السيرفر وإن البوت جواه ومدعو بصلاحية applications.commands. "
                           "هكمل بتسجيل عام للأوامر (ممكن ياخد لحد ساعة).", DEV_GUILD_ID)
-                await self.tree.sync()
+                await self._sync_global()
                 log.info("Commands synced globally (fallback)")
         else:
-            await self.tree.sync()
+            await self._sync_global()
             log.info("Commands synced globally (may take a while to appear)")
+
+    async def _sync_global(self) -> None:
+        """مزامنة عامة من غير ما نمسح أمر تشغيل الـ Activity (ديسكورد بيرفض المزامنة لو اتشال)."""
+        existing = await self.http.get_global_commands(self.application_id)
+        entry = [c for c in existing if c.get("type") == 4]
+        if not entry:
+            await self.tree.sync()
+            return
+        payload = [c.to_dict(self.tree) for c in self.tree._get_all_commands(guild=None)]
+        keep = ("id", "name", "description", "type", "handler", "integration_types", "contexts")
+        payload += [{k: c[k] for k in keep if k in c} for c in entry]
+        await self.http.bulk_upsert_global_commands(self.application_id, payload=payload)
 
     async def prune_stale_commands(self) -> None:
         """بيمسح من ديسكورد أي أمر سلاش متسجّل باسم البوت وملوش وجود في الكود (أوامر قديمة اتشالت زي /tts).
@@ -514,7 +528,7 @@ class PharaohsBot(commands.Bot):
             for guild in scopes:
                 keep = {c.name for c in self.tree.get_commands(guild=guild)}
                 for cmd in await self.tree.fetch_commands(guild=guild):
-                    if cmd.name in keep:
+                    if cmd.name in keep or getattr(cmd.type, "value", 0) == 4:   # 4 = أمر تشغيل الـ Activity
                         continue
                     await cmd.delete()
                     log.warning("Removed stale command /%s (%s)", cmd.name, f"guild {guild.id}" if guild else "global")

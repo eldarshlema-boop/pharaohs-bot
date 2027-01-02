@@ -1788,7 +1788,7 @@ function tkAiCard() {
   return h("article", { class: "card full" }, h("h4", {}, "مساعد التذاكر الذكي"),
     ai.has_key ? null : h("p", { class: "muted" }, "مفيش مفتاح AI شغال، فالمساعد مش هيرد."),
     mrow("تشغيل المساعد", "بيرد على صاحب التذكرة لحد ما إداري يستلم.", sw(!!f.enabled, (v) => { f.enabled = v; })),
-    tkRow("رول المنشن", "اللي بيتمنشن لما المساعد ميعرفش. فاضي = رولات الدعم.", ftPick(tkRoleOpts(), f.ask_role_id, "— رولات الدعم —", (v) => { f.ask_role_id = v || null; })),
+    tkRow("رول المنشن الاحتياطي", "المساعد بيمنشن الرول المسؤول عن نوع التذكرة. ده بيتمنشن بس لو مفيش رولات دعم خالص.", ftPick(tkRoleOpts(), f.ask_role_id, "— رولات الدعم —", (v) => { f.ask_role_id = v || null; })),
     tkRow("روم الأسئلة", "فاضي = جوه التذكرة نفسها.", ftPick(tkChOpts("text"), f.ask_channel_id, "— جوه التذكرة —", (v) => { f.ask_channel_id = v || null; })),
     h("div", { class: "ft-acts" }, save),
     h("h4", {}, "المعلومات اللي متعلمها (" + ai.total + ")"), ...rows,
